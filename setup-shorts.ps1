@@ -14,7 +14,16 @@ function Need($cmd, $wingetId) {
 }
 
 Need "git"    "Git.Git"
-Need "python" "Python.Python.3.12"
+# Windows has a fake "python" shortcut, so run it instead of just looking for it
+function Test-Python {
+  try { return ("$(python --version 2>&1)" -match "^Python 3\.") } catch { return $false }
+}
+if (-not (Test-Python)) {
+  Write-Host "Installing python ..." -ForegroundColor Cyan
+  winget install Python.Python.3.12 --override "/quiet PrependPath=1" --accept-source-agreements --accept-package-agreements
+  Refresh-Path
+  if (-not (Test-Python)) { throw "Python still not found. Open a new PowerShell window and run setup again." }
+}
 Need "ffmpeg" "Gyan.FFmpeg"
 Need "deno"   "DenoLand.Deno"
 Refresh-Path
