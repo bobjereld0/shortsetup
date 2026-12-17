@@ -1,10 +1,11 @@
 import json
 import re
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import jobs, library, pipeline, sfx, store, updater, youtube
+from . import jobs, library, pipeline, sfx, store, updater, voice, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -64,11 +65,14 @@ def change_clip(project_id, clip_id, body):
                 clip["sounds"] = [{**s, "at": s["at"] - moved} for s in clip.get("sounds") or []
                                   if 0 <= s["at"] - moved <= end - start]
                 clip["restored"] = [point - moved for point in clip.get("restored") or []]
+                clip["voice"] = voice.merge([[a - moved, b - moved] for a, b in clip.get("voice") or []], end - start)
                 pipeline.retime(project, clip, round(start, 2), round(end, 2))
+        if "voice" in body:
+            clip["voice"] = voice.merge(body["voice"], clip["end"] - clip["start"])
         for key in ("style", "words", "post", "sounds", "restored"):
             if key in body:
                 clip[key] = store.complete(body[key]) if key == "style" else body[key]
-        if {"start", "end", "style", "words", "sounds", "restored"} & body.keys():
+        if {"start", "end", "style", "words", "sounds", "restored", "voice"} & body.keys():
             clip.pop("file", None)
         pipeline.fill_slots(project)
 
@@ -185,6 +189,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts[0] == "sfx" and len(parts) == 2:
                 found = sfx.find(parts[1])
                 return self.send_file(found[0]) if found else self.reply(404, {"error": "Not found"})
+            if parts[0] == "voice" and len(parts) == 3:
+                folder = store.project_dir(parts[1])
+                clip = next((c for c in store.load_project(parts[1])["clips"] if c["id"] == parts[2]), None)
+                if not clip:
+                    return self.reply(404, {"error": "Not found"})
+                return self.send_file(voice.preview(folder / "source.mp4", clip, folder))
             if parts[0] == "thumb" and len(parts) == 3:
                 clips = store.load_project(parts[1])["clips"]
                 image = next((c.get("thumb") for c in clips if c["id"] == parts[2]), None)
@@ -206,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "Not found"})
         except (ConnectionError, TimeoutError):
             pass
-        except (ValueError, KeyError, RuntimeError, OSError) as error:
+        except (ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as error:
             self.reply(400, {"error": str(error)})
 
     def do_POST(self):

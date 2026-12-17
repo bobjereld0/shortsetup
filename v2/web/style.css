@@ -60,6 +60,14 @@ canvas { width: 300px; height: 533px; background: #000; display: block; cursor: 
 .transport input { flex: 1; }
 .command { display: flex; gap: 8px; margin-bottom: 12px; }
 .command input { flex: 1; min-width: 0; font-family: Consolas, monospace; font-size: 12px; }
+.voice { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
+.timeline { position: relative; width: 100%; height: 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; touch-action: none; user-select: none; }
+.timeline.armed { cursor: crosshair; border-color: var(--accent); }
+.timeline div { position: absolute; top: 0; bottom: 0; }
+.timeline .cut { background: repeating-linear-gradient(45deg, #333 0 4px, transparent 4px 8px); }
+.timeline .high { background: #f2b33d66; border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); }
+.timeline .head { width: 2px; background: var(--text); pointer-events: none; }
+.timeline button { position: absolute; top: 2px; right: 2px; padding: 0 5px; line-height: 16px; }
 .thumbnail { display: flex; gap: 12px; align-items: flex-start; }
 .thumbnail img { width: 108px; border-radius: 4px; }
 .thumbnail > div { flex: 1; }

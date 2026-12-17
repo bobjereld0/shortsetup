@@ -2,6 +2,7 @@ import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } 
 import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle, maxWidth, sizeBox } from "./geometry.js";
 import { draw, groupWords, tidyWords } from "./preview.js";
 import { soundPanel, soundPlayer } from "./sound.js";
+import { voiceTimeline } from "./voice.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
@@ -153,8 +154,10 @@ export function editorView(root, { go, render, update }) {
   video.onpause = () => (play.textContent = "Play");
 
   const sounds = soundPlayer(clip, style);
+  const voice = state.step === "sound" ? voiceTimeline(clip, video, render) : null;
   let frame;
   const tick = () => {
+    voice?.sync();
     if (!video.paused) {
       const now = video.currentTime - clip.start;
       const cut = clip.cuts.find(([from, to]) => now >= from && now < to);
@@ -306,7 +309,7 @@ export function editorView(root, { go, render, update }) {
   }, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`)));
 
   root.append(strip, h("div", { className: "editor" },
-    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time), lengthControls),
+    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", lengthControls),
     canvas,
     panel));
   buildBoxes();
@@ -325,6 +328,7 @@ export function editorView(root, { go, render, update }) {
   return () => {
     cancelAnimationFrame(frame);
     video.pause();
+    voice?.stop();
     document.removeEventListener("keydown", keys);
   };
 }

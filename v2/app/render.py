@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import cuts, sfx
+from . import cuts, sfx, voice
 from .captions import ass
 from .media import probe
 
@@ -62,14 +62,22 @@ def render(source, clip, style, words, target, progress):
     has_audio = probe(source)["audio"] is not None
     target.parent.mkdir(parents=True, exist_ok=True)
     parts, video, audio = [], "0:v", "0:a" if has_audio else None
+    high = voice.merge(clip.get("voice"), length) if has_audio else []
+    original = audio
+    if high:
+        parts += voice.filters(audio, high, "voiced")
+        original = audio = "voiced"
     if ranges:
+        if high and len(segments) > 1:
+            parts.append(f"[voiced]asplit={len(segments)}" + "".join(f"[in{i}]" for i in range(len(segments))))
         joined = ""
         for index, (start, end) in enumerate(segments):
             parts.append(f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]")
             joined += f"[v{index}]"
             if has_audio:
                 fade = max(0, end - start - 0.02)
-                parts.append(f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,"
+                feed = f"in{index}" if high and len(segments) > 1 else original
+                parts.append(f"[{feed}]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,"
                              f"afade=t=in:d=0.02,afade=t=out:st={fade:.3f}:d=0.02[a{index}]")
                 joined += f"[a{index}]"
         parts.append(f"{joined}concat=n={len(segments)}:v=1:a={int(has_audio)}[cv]" + ("[ca]" if has_audio else ""))

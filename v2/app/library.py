@@ -14,7 +14,7 @@ EXPORT_NAME = re.compile(r"\d{2} .*\.(mp4|jpg)")
 
 def source_files(project_id):
     folder = store.project_dir(project_id)
-    return [f for pattern in ("source.mp4", "download.*") for f in folder.glob(pattern)]
+    return [f for pattern in ("source.mp4", "download.*", "voice_*.wav") for f in folder.glob(pattern)]
 
 
 def export_files(project):
