@@ -1,6 +1,8 @@
 import { state, h, field, projectApi, keptClips, saveLater, flush } from "./core.js";
 
-const options = { privacy: "private", forKids: false, start: "", every: 24, skip: new Set() };
+const options = { privacy: "private", forKids: false, later: false, start: "", every: 24, skip: new Set() };
+
+const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 function postCard(clip, index) {
   const save = () => saveLater(`post-${clip.id}`, () => projectApi(`/clips/${clip.id}`, { post: clip.post }));
@@ -25,7 +27,7 @@ function postCard(clip, index) {
       : h("label", { className: "row" }, include, "Include when publishing")));
 }
 
-export function publishView(root, { update }) {
+export function publishView(root, { update, go }) {
   const clips = keptClips();
   const busy = state.project.job.busy;
   const channel = state.home.settings.channel;
@@ -49,7 +51,13 @@ export function publishView(root, { update }) {
 
   const privacy = h("select", {}, ["private", "unlisted", "public"].map((v) => h("option", { value: v }, v[0].toUpperCase() + v.slice(1))));
   privacy.value = options.privacy;
-  const start = h("input", { type: "datetime-local", value: options.start });
+  const start = h("input", { type: "datetime-local", value: options.start || localNow(), disabled: !options.later });
+  const later = h("input", { type: "checkbox", checked: options.later });
+  later.onchange = () => {
+    options.later = later.checked;
+    start.disabled = !later.checked;
+    if (!options.start) start.value = localNow();
+  };
   const every = h("input", { type: "number", min: 1, max: 168, value: options.every });
   const kids = h("input", { type: "checkbox", checked: options.forKids });
   privacy.onchange = () => (options.privacy = privacy.value);
@@ -60,10 +68,11 @@ export function publishView(root, { update }) {
   const publish = async () => {
     const targets = clips.filter((c) => !c.url && !options.skip.has(c.id));
     if (!targets.length) return;
-    const when = options.start ? new Date(options.start).getTime() : null;
+    const when = options.later ? new Date(start.value).getTime() || Date.now() : null;
     const schedule = {};
     if (when) targets.forEach((c, i) => (schedule[c.id] = new Date(when + i * options.every * 3600000).toISOString()));
-    const summary = when ? `scheduled to go public from ${new Date(when).toLocaleString()}` : options.privacy;
+    let summary = options.privacy;
+    if (when) summary = when <= Date.now() ? "PUBLIC right now (the scheduled time has passed)" : `scheduled to go public from ${new Date(when).toLocaleString()}`;
     if (!confirm(`Upload ${targets.length} video(s) to ${channel} as ${summary}?`)) return;
     await act("publish", { clips: targets.map((c) => c.id), privacy: options.privacy, schedule, for_kids: options.forKids });
   };
@@ -75,6 +84,7 @@ export function publishView(root, { update }) {
       h("h1", {}, "Export and publish"),
       h("div", { className: "row" },
         h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder"),
+        h("button", { onclick: () => go("library") }, "Manage storage"),
         h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export and write posts"))),
     h("div", { className: "cards" }, clips.map(postCard)),
     h("div", { className: "narrow" },
@@ -82,8 +92,9 @@ export function publishView(root, { update }) {
       channel ? [
         h("div", { className: "row" },
           field("Who can see it", privacy),
-          field("Or schedule first upload (goes public)", start),
+          field("Date and time", start),
           field("Hours between", every)),
+        h("label", { className: "row" }, later, "Schedule for this time (goes public then)"),
         h("label", { className: "row" }, kids, "These videos are made for kids"),
         h("p", {}, h("button", { className: "primary", disabled: busy || !ready, onclick: publish }, `Publish to ${channel}`)),
       ] : h("p", { className: "dim" }, "Connect your channel in Settings to publish from here.")));

@@ -34,3 +34,19 @@ export function fitStyle(style, width, height) {
   for (const name of activeBoxes(style)) style.boxes[name] = fitBox(style.boxes[name], targetAspect(name, style), width, height);
   return style;
 }
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+export function maxWidth(box, aspect, width, height) {
+  const ratio = aspect ? width / (aspect * height) : box.h / box.w;
+  return Math.min(1, 1 / ratio);
+}
+
+export function sizeBox(box, nextWidth, aspect, width, height) {
+  const ratio = aspect ? width / (aspect * height) : box.h / box.w;
+  const w = clamp(nextWidth, 0.05, maxWidth(box, aspect, width, height));
+  const h = Math.min(1, w * ratio);
+  const x = clamp(box.x + (box.w - w) / 2, 0, 1 - w);
+  const y = clamp(box.y + (box.h - h) / 2, 0, 1 - h);
+  return { x, y, w, h };
+}

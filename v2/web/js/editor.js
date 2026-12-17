@@ -1,11 +1,11 @@
 import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } from "./core.js";
-import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle } from "./geometry.js";
+import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle, maxWidth, sizeBox } from "./geometry.js";
 import { draw, groupWords } from "./preview.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
 
-export function editorView(root, { go, render }) {
+export function editorView(root, { go, render, update }) {
   const project = state.project;
   const clips = keptClips();
   state.selected = Math.min(state.selected, clips.length - 1);
@@ -44,7 +44,43 @@ export function editorView(root, { go, render }) {
       const box = style().boxes[element.dataset.name];
       Object.assign(element.style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
     }
+    for (const slider of root.querySelectorAll("input[data-box]")) slider.value = boxSize(slider.dataset.box);
   }
+
+  function boxSize(name) {
+    const box = style().boxes[name];
+    return box.w / maxWidth(box, targetAspect(name, style()), project.width, project.height);
+  }
+
+  function scaleBox(name, width) {
+    style().boxes[name] = sizeBox(style().boxes[name], width, targetAspect(name, style()), project.width, project.height);
+    positionBoxes();
+    save();
+  }
+
+  function sizeControls() {
+    return activeBoxes(style()).map((name) => {
+      const slider = h("input", { type: "range", min: 0.05, max: 1, step: 0.005, value: boxSize(name), "data-box": name });
+      slider.oninput = () => {
+        const box = style().boxes[name];
+        scaleBox(name, Number(slider.value) * maxWidth(box, targetAspect(name, style()), project.width, project.height));
+      };
+      return field(`${boxLabels[name]} box size`, slider);
+    });
+  }
+
+  async function retime(edge, amount) {
+    await flush();
+    update(await projectApi(`/clips/${clip.id}`, { [edge]: clip[edge] + amount }));
+  }
+
+  const trim = (edge, label) => h("div", { className: "row" },
+    h("span", { className: "dim" }, label),
+    [-2, -0.5, 0.5, 2].map((amount) => h("button", { onclick: () => retime(edge, amount) }, `${amount > 0 ? "+" : ""}${amount}s`)));
+  const lengthControls = h("div", { className: "trim" },
+    h("strong", {}, `Length ${(clip.end - clip.start).toFixed(1)}s`),
+    h("span", { className: "dim" }, `${clock(clip.start)} to ${clock(clip.end)}`),
+    trim("start", "Start"), trim("end", "End"));
 
   function buildBoxes() {
     stage.querySelectorAll(".box").forEach((element) => element.remove());
@@ -67,17 +103,28 @@ export function editorView(root, { go, render }) {
       const resize = (start, dx, dy) => {
         const bounds = stage.getBoundingClientRect();
         const aspect = targetAspect(name, style());
-        let w = Math.min(1 - start.x, Math.max(0.05, start.w + dx / bounds.width));
-        let height = Math.min(1 - start.y, Math.max(0.05, start.h + dy / bounds.height));
+        const byWidth = dx / bounds.width;
+        const byHeight = dy / bounds.height;
+        let w;
+        let height;
         if (aspect) {
           const ratio = project.width / (aspect * project.height);
-          w = Math.min(w, (1 - start.y) / ratio);
-          height = w * ratio;
+          const delta = Math.abs(byWidth) > Math.abs(byHeight / ratio) ? byWidth : byHeight / ratio;
+          w = Math.min(maxWidth(start, aspect, project.width, project.height), Math.max(0.05, start.w + delta));
+          height = Math.min(1, w * ratio);
+        } else {
+          w = Math.min(1, Math.max(0.05, start.w + byWidth));
+          height = Math.min(1, Math.max(0.05, start.h + byHeight));
         }
-        style().boxes[name] = { x: start.x, y: start.y, w, h: height };
+        style().boxes[name] = { x: Math.min(start.x, 1 - w), y: Math.min(start.y, 1 - height), w, h: height };
         positionBoxes();
       };
       resize.begin = move.begin;
+
+      element.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        scaleBox(name, style().boxes[name].w * (event.deltaY < 0 ? 1.04 : 1 / 1.04));
+      }, { passive: false });
 
       drag(element, move);
       drag(handle, resize);
@@ -175,7 +222,8 @@ export function editorView(root, { go, render }) {
       h("h2", {}, "Layout"),
       h("div", { className: "row" }, buttons),
       style().layout === "split" ? field("Height of top part", split) : "",
-      h("p", { className: "dim" }, "Drag a box on the video to move it. Drag its corner to resize."),
+      h("p", { className: "dim" }, "Drag a box to move it. Scroll over it or drag its corner to resize."),
+      ...sizeControls(),
       scopeControls(),
       ...presetControls(),
       h("h2", {}, "Next"),
@@ -243,7 +291,7 @@ export function editorView(root, { go, render }) {
   }, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`)));
 
   root.append(strip, h("div", { className: "editor" },
-    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time)),
+    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time), lengthControls),
     canvas,
     panel));
   buildBoxes();
