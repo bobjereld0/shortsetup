@@ -1,4 +1,5 @@
 import { state, h, field, api } from "./core.js";
+import { installUpdate } from "./update.js";
 
 export function openSettings(render) {
   const dialog = document.getElementById("settings");
@@ -32,6 +33,32 @@ export function openSettings(render) {
     }, 2000);
   };
 
+  const status = h("p", { className: "dim" }, "");
+  const update = h("button", {}, "Check for updates");
+  let available = false;
+  update.onclick = async () => {
+    if (available) return installUpdate(update);
+    update.disabled = true;
+    status.textContent = "Checking...";
+    try {
+      const result = await api("update");
+      available = result.available;
+      if (available) {
+        update.textContent = "Install update";
+        update.className = "primary";
+        status.textContent = "A new version is ready.";
+      } else {
+        status.textContent = result.managed
+          ? `You have the latest version (${result.version}).`
+          : "This copy can't update itself. Run the install command again.";
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      update.disabled = false;
+    }
+  };
+
   dialog.replaceChildren(
     h("h1", {}, "Settings"),
     field("Gemini API key", key),
@@ -44,8 +71,12 @@ export function openSettings(render) {
       h("li", {}, "Set up the consent screen and publish the app to In production, or sign-in expires weekly"),
       h("li", {}, "Create an OAuth client of type Desktop app and download its JSON file")),
     field(settings.has_client ? "OAuth client file (saved)" : "OAuth client file", file),
+    h("button", { onclick: connect }, "Connect YouTube"),
+    h("h2", {}, "Updates"),
+    update,
+    status,
     h("div", { className: "row spread" },
-      h("button", { onclick: connect }, "Connect YouTube"),
+      h("span", {}),
       h("div", { className: "row" },
         h("button", { onclick: () => dialog.close() }, "Cancel"),
         h("button", { className: "primary", onclick: async () => { await save(); dialog.close(); render(); } }, "Save"))));

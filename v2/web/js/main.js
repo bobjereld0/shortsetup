@@ -5,6 +5,7 @@ import { editorView } from "./editor.js";
 import { publishView } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { libraryView } from "./library.js";
+import { installUpdate } from "./update.js";
 
 const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
 const labels = { source: "1 Video", clips: "2 Clips", framing: "3 Framing", captions: "4 Captions", sound: "5 Sound", publish: "6 Publish" };
@@ -103,19 +104,5 @@ state.home = await api("home");
 render();
 const updateButton = document.getElementById("update");
 api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
-updateButton.onclick = async () => {
-  await flush();
-  updateButton.disabled = true;
-  updateButton.textContent = "Updating...";
-  try {
-    const result = await api("update", {});
-    if (!result.restarting) return location.reload();
-    const wait = () => setTimeout(() => fetch("/api/home").then(() => location.reload()).catch(wait), 1500);
-    wait();
-  } catch (error) {
-    updateButton.disabled = false;
-    updateButton.textContent = "Update available";
-    throw error;
-  }
-};
+updateButton.onclick = () => installUpdate(updateButton);
 if (!state.home.settings.has_key) openSettings(render);

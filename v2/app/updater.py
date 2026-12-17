@@ -25,10 +25,14 @@ def _git(*arguments):
 
 def check():
     if not managed():
-        return {"available": False}
+        return {"available": False, "managed": False}
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     _git("fetch", "--depth", "1", "origin", branch)
-    return {"available": _git("rev-parse", "HEAD") != _git("rev-parse", "FETCH_HEAD")}
+    return {
+        "available": _git("rev-parse", "HEAD") != _git("rev-parse", "FETCH_HEAD"),
+        "managed": True,
+        "version": _git("log", "-1", "--format=%h, %cd", "--date=short"),
+    }
 
 
 def apply():
