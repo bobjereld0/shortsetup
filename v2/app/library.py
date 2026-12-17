@@ -120,6 +120,15 @@ def _linux_trash(path):
 def _discard(path, forever):
     if not path.exists():
         return
+    for attempt in range(10):
+        try:
+            return _delete(path, forever)
+        except PermissionError:
+            time.sleep(0.3)
+    raise RuntimeError(f"{path.name} is open in another program. Close it and try again")
+
+
+def _delete(path, forever):
     if not forever:
         (_windows_trash if os.name == "nt" else _linux_trash)(path)
     elif path.is_dir():

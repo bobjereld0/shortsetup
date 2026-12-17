@@ -148,15 +148,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
-        with path.open("rb") as file:
-            file.seek(start)
-            left = end - start + 1
-            while left > 0:
-                chunk = file.read(min(262144, left))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                left -= len(chunk)
+        position = start
+        while position <= end:
+            try:
+                with path.open("rb") as file:
+                    file.seek(position)
+                    chunk = file.read(min(262144, end - position + 1))
+            except OSError:
+                chunk = b""
+            if not chunk:
+                self.close_connection = True
+                break
+            self.wfile.write(chunk)
+            position += len(chunk)
 
     def do_GET(self):
         if not self.local_host():

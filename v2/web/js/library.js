@@ -13,12 +13,24 @@ export function libraryView(root, { open, render }) {
     const action = forever ? "PERMANENTLY delete" : "Move to Trash:";
     const warning = forever ? "\n\nThis cannot be undone." : "";
     if (!confirm(`${action} ${label} for "${item.title}"?${warning}`)) return;
-    state.library = await api(`library/${item.id}`, { what, forever });
+    release();
+    try {
+      state.library = await api(`library/${item.id}`, { what, forever });
+    } catch (error) {
+      render();
+      throw error;
+    }
     if (state.project?.id === item.id) {
       state.project = what === "project" ? null : await api(`projects/${item.id}`);
     }
     render();
   };
+
+  const release = () => root.querySelectorAll("video").forEach((video) => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  });
 
   const show = (item, name) => h("button", { onclick: () => api(`library/${item.id}/show`, { name }) }, "Show in folder");
   const file = (item, name) => `/files/${item.id}/${encodeURIComponent(name)}`;
