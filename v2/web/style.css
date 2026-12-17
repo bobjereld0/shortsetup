@@ -58,6 +58,8 @@ canvas { width: 300px; height: 533px; background: #000; display: block; cursor: 
 .strip button { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; flex: none; }
 .transport { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
 .transport input { flex: 1; }
+.command { display: flex; gap: 8px; margin-bottom: 12px; }
+.command input { flex: 1; min-width: 0; font-family: Consolas, monospace; font-size: 12px; }
 .thumbnail { display: flex; gap: 12px; align-items: flex-start; }
 .thumbnail img { width: 108px; border-radius: 4px; }
 .thumbnail > div { flex: 1; }

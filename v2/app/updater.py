@@ -8,6 +8,8 @@ from .paths import DATA, ROOT
 
 REPOSITORY = ROOT.parent
 RESTART = 42
+SCRIPTS = "https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2"
+INSTALL = f'irm "{SCRIPTS}/install.ps1" | iex' if os.name == "nt" else f"curl -fsSL {SCRIPTS}/install.sh | bash"
 server = None
 restart_requested = False
 
@@ -25,12 +27,13 @@ def _git(*arguments):
 
 def check():
     if not managed():
-        return {"available": False, "managed": False}
+        return {"available": False, "managed": False, "install": INSTALL}
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     _git("fetch", "--depth", "1", "origin", branch)
     return {
         "available": _git("rev-parse", "HEAD") != _git("rev-parse", "FETCH_HEAD"),
         "managed": True,
+        "install": INSTALL,
         "version": _git("log", "-1", "--format=%h, %cd", "--date=short"),
     }
 

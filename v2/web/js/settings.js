@@ -36,6 +36,19 @@ export function openSettings(render) {
   const status = h("p", { className: "dim" }, "");
   const update = h("button", {}, "Check for updates");
   let available = false;
+  const command = h("input", { readOnly: true });
+  const copyButton = h("button", {}, "Copy");
+  const install = h("div", { className: "command", hidden: true }, command, copyButton);
+  copyButton.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(command.value);
+      copyButton.textContent = "Copied";
+    } catch {
+      command.select();
+      copyButton.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => (copyButton.textContent = "Copy"), 2000);
+  };
   update.onclick = async () => {
     if (available) return installUpdate(update);
     update.disabled = true;
@@ -43,6 +56,8 @@ export function openSettings(render) {
     try {
       const result = await api("update");
       available = result.available;
+      command.value = result.install;
+      install.hidden = result.managed;
       if (available) {
         update.textContent = "Install update";
         update.className = "primary";
@@ -50,7 +65,7 @@ export function openSettings(render) {
       } else {
         status.textContent = result.managed
           ? `You have the latest version (${result.version}).`
-          : "This copy can't update itself. Run the install command again.";
+          : "This copy can't update itself. Close the app, then run this in " + (result.install.startsWith("irm") ? "PowerShell:" : "a terminal:");
       }
     } catch (error) {
       status.textContent = error.message;
@@ -75,6 +90,7 @@ export function openSettings(render) {
     h("h2", {}, "Updates"),
     update,
     status,
+    install,
     h("div", { className: "row spread" },
       h("span", {}),
       h("div", { className: "row" },
