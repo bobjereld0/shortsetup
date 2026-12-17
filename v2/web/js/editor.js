@@ -1,0 +1,256 @@
+import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } from "./core.js";
+import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle } from "./geometry.js";
+import { draw, groupWords } from "./preview.js";
+
+const copy = (value) => JSON.parse(JSON.stringify(value));
+const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
+
+export function editorView(root, { go, render }) {
+  const project = state.project;
+  const clips = keptClips();
+  state.selected = Math.min(state.selected, clips.length - 1);
+  const clip = clips[state.selected];
+  const style = () => clip.style || project.style;
+  const fit = () => fitStyle(style(), project.width, project.height);
+  fit();
+
+  const save = () => {
+    if (clip.style) saveLater(clip.id, () => projectApi(`/clips/${clip.id}`, { style: clip.style }));
+    else saveLater("style", () => projectApi("/style", { style: project.style }));
+  };
+
+  const video = h("video", { src: `/media/${project.id}#t=${clip.start}`, preload: "auto", playsInline: true });
+  const stage = h("div", { className: "stage" }, video);
+  const canvas = h("canvas", { width: OUT_W, height: OUT_H });
+  const context = canvas.getContext("2d");
+
+  function drag(element, onMove) {
+    element.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      element.setPointerCapture(event.pointerId);
+      const origin = { x: event.clientX, y: event.clientY };
+      const start = onMove.begin();
+      element.onpointermove = (move) => onMove(start, move.clientX - origin.x, move.clientY - origin.y);
+      element.onpointerup = element.onpointercancel = () => {
+        element.onpointermove = null;
+        save();
+      };
+    });
+  }
+
+  function positionBoxes() {
+    for (const element of stage.querySelectorAll(".box")) {
+      const box = style().boxes[element.dataset.name];
+      Object.assign(element.style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
+    }
+  }
+
+  function buildBoxes() {
+    stage.querySelectorAll(".box").forEach((element) => element.remove());
+    if (state.step !== "framing") return;
+    activeBoxes(style()).forEach((name, index) => {
+      const handle = h("i");
+      const element = h("div", { className: `box ${index ? "second" : ""}`, "data-name": name }, h("b", {}, boxLabels[name]), handle);
+
+      const move = (start, dx, dy) => {
+        const bounds = stage.getBoundingClientRect();
+        style().boxes[name] = {
+          ...start,
+          x: Math.min(1 - start.w, Math.max(0, start.x + dx / bounds.width)),
+          y: Math.min(1 - start.h, Math.max(0, start.y + dy / bounds.height)),
+        };
+        positionBoxes();
+      };
+      move.begin = () => ({ ...style().boxes[name] });
+
+      const resize = (start, dx, dy) => {
+        const bounds = stage.getBoundingClientRect();
+        const aspect = targetAspect(name, style());
+        let w = Math.min(1 - start.x, Math.max(0.05, start.w + dx / bounds.width));
+        let height = Math.min(1 - start.y, Math.max(0.05, start.h + dy / bounds.height));
+        if (aspect) {
+          const ratio = project.width / (aspect * project.height);
+          w = Math.min(w, (1 - start.y) / ratio);
+          height = w * ratio;
+        }
+        style().boxes[name] = { x: start.x, y: start.y, w, h: height };
+        positionBoxes();
+      };
+      resize.begin = move.begin;
+
+      drag(element, move);
+      drag(handle, resize);
+      stage.append(element);
+    });
+    positionBoxes();
+  }
+
+  const position = (start, dx, dy) => {
+    style().captions.y = Math.min(0.92, Math.max(0.08, start + dy / canvas.getBoundingClientRect().height));
+  };
+  position.begin = () => style().captions.y;
+  drag(canvas, position);
+
+  const scrub = h("input", { type: "range", min: 0, max: clip.end - clip.start, step: 0.05, value: 0 });
+  const time = h("span", { className: "dim" }, "0:00");
+  const play = h("button", {}, "Play");
+  scrub.oninput = () => (video.currentTime = clip.start + Number(scrub.value));
+  play.onclick = () => {
+    if (!video.paused) return video.pause();
+    if (video.currentTime >= clip.end - 0.2 || video.currentTime < clip.start) video.currentTime = clip.start;
+    video.play();
+  };
+  video.onplay = () => (play.textContent = "Pause");
+  video.onpause = () => (play.textContent = "Play");
+
+  let frame;
+  const tick = () => {
+    if (!video.paused && video.currentTime >= clip.end) video.pause();
+    const elapsed = Math.max(0, video.currentTime - clip.start);
+    if (document.activeElement !== scrub) scrub.value = elapsed;
+    time.textContent = clock(elapsed);
+    draw(context, video, style(), clip.lines, elapsed);
+    frame = requestAnimationFrame(tick);
+  };
+
+  function scopeControls() {
+    const own = h("input", { type: "checkbox", checked: !!clip.style });
+    own.onchange = async () => {
+      await flush();
+      clip.style = own.checked ? copy(project.style) : null;
+      await projectApi(`/clips/${clip.id}`, { style: clip.style });
+      render();
+    };
+    return h("label", { className: "row" }, own, "Different settings for this clip only");
+  }
+
+  function presetControls() {
+    const presets = state.home.presets;
+    const list = h("select", {}, h("option", { value: "" }, "Choose a preset"), Object.keys(presets).map((name) => h("option", { value: name }, name)));
+    const name = h("input", { placeholder: "Preset name, e.g. jynxzi" });
+    const apply = async () => {
+      if (!list.value) return;
+      const next = fitStyle(copy(presets[list.value]), project.width, project.height);
+      if (clip.style) clip.style = next;
+      else project.style = next;
+      save();
+      await flush();
+      render();
+    };
+    const store = async (preset, value) => {
+      if (!preset) return;
+      state.home.presets = await api("presets", { name: preset, style: value });
+      render();
+    };
+    list.onchange = apply;
+    return [
+      h("h2", {}, "Presets"),
+      field("Apply", list),
+      h("div", { className: "row" }, field("Save current as", name), h("button", { onclick: () => store(name.value.trim(), style()) }, "Save")),
+      h("button", { onclick: () => list.value && store(list.value, null) }, "Delete selected"),
+    ];
+  }
+
+  function framingPanel() {
+    const layouts = { fill: "Fill screen", split: "Two part", full: "Full screen" };
+    const buttons = Object.entries(layouts).map(([key, label]) => h("button", {
+      className: style().layout === key ? "on" : "",
+      onclick: () => {
+        style().layout = key;
+        fit();
+        save();
+        buildBoxes();
+        panel.replaceChildren(...framingPanel());
+      },
+    }, label));
+    const split = h("input", { type: "range", min: 0.2, max: 0.7, step: 0.01, value: style().split });
+    split.oninput = () => {
+      style().split = Number(split.value);
+      fit();
+      positionBoxes();
+      save();
+    };
+    return [
+      h("h2", {}, "Layout"),
+      h("div", { className: "row" }, buttons),
+      style().layout === "split" ? field("Height of top part", split) : "",
+      h("p", { className: "dim" }, "Drag a box on the video to move it. Drag its corner to resize."),
+      scopeControls(),
+      ...presetControls(),
+      h("h2", {}, "Next"),
+      h("button", { className: "primary", onclick: () => go("captions") }, "Captions"),
+    ];
+  }
+
+  function captionPanel() {
+    const captions = style().captions;
+    const bind = (element, key, read = (e) => e.value) => {
+      element.oninput = () => {
+        captions[key] = read(element);
+        save();
+      };
+      return element;
+    };
+    const font = h("select", {}, ["Arial Black", "Impact", "Segoe UI Black", "Arial", "Verdana"].map((f) => h("option", { value: f }, f)));
+    font.value = captions.font;
+
+    const lines = groupWords(clip.lines, captions.words).map((line) => {
+      const input = h("input", { value: line.map((w) => w.text).join(" ") });
+      input.onchange = async () => {
+        const tokens = input.value.trim().split(/\s+/).filter(Boolean);
+        const start = line[0].start;
+        const step = (line.at(-1).end - start) / Math.max(1, tokens.length);
+        const words = tokens.map((text, i) => ({ text, start: start + i * step, end: start + (i + 1) * step }));
+        clip.lines.splice(clip.lines.indexOf(line[0]), line.length, ...words);
+        clip.words = clip.lines;
+        await projectApi(`/clips/${clip.id}`, { words: clip.words });
+        panel.replaceChildren(...captionPanel());
+      };
+      return input;
+    });
+
+    const words = bind(h("input", { type: "number", min: 1, max: 8, value: captions.words }), "words", (e) => Math.max(1, Number(e.value) || 1));
+    words.onchange = () => panel.replaceChildren(...captionPanel());
+
+    return [
+      h("h2", {}, "Style"),
+      h("label", { className: "row" }, bind(h("input", { type: "checkbox", checked: captions.enabled }), "enabled", (e) => e.checked), "Auto captions"),
+      field("Font", bind(font, "font")),
+      field("Size", bind(h("input", { type: "range", min: 50, max: 160, value: captions.size }), "size", (e) => Number(e.value))),
+      field("Words at a time", words),
+      h("div", { className: "row" },
+        field("Text", bind(h("input", { type: "color", value: captions.color }), "color")),
+        field("Spoken word", bind(h("input", { type: "color", value: captions.highlight }), "highlight"))),
+      h("label", { className: "row" }, bind(h("input", { type: "checkbox", checked: captions.uppercase }), "uppercase", (e) => e.checked), "All capitals"),
+      h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
+      scopeControls(),
+      h("h2", {}, "Next"),
+      h("button", { className: "primary", onclick: () => go("publish") }, "Export and publish"),
+      h("h2", {}, "Fix words"),
+      h("div", { className: "lines" }, lines),
+    ];
+  }
+
+  const panel = h("aside", { className: "panel" }, state.step === "framing" ? framingPanel() : captionPanel());
+  const strip = h("div", { className: "strip" }, clips.map((other, index) => h("button", {
+    className: index === state.selected ? "on" : "",
+    onclick: async () => {
+      await flush();
+      state.selected = index;
+      render();
+    },
+  }, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`)));
+
+  root.append(strip, h("div", { className: "editor" },
+    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time)),
+    canvas,
+    panel));
+  buildBoxes();
+  tick();
+
+  return () => {
+    cancelAnimationFrame(frame);
+    video.pause();
+  };
+}
