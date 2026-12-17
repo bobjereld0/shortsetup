@@ -1,6 +1,7 @@
 import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } from "./core.js";
 import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle, maxWidth, sizeBox } from "./geometry.js";
-import { draw, groupWords } from "./preview.js";
+import { draw, groupWords, tidyWords } from "./preview.js";
+import { soundPanel, soundPlayer } from "./sound.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
@@ -151,8 +152,15 @@ export function editorView(root, { go, render, update }) {
   video.onplay = () => (play.textContent = "Pause");
   video.onpause = () => (play.textContent = "Play");
 
+  const sounds = soundPlayer(clip, style);
   let frame;
   const tick = () => {
+    if (!video.paused) {
+      const now = video.currentTime - clip.start;
+      const cut = clip.cuts.find(([from, to]) => now >= from && now < to);
+      if (cut) video.currentTime = clip.start + cut[1];
+      sounds(now);
+    }
     if (!video.paused && video.currentTime >= clip.end) video.pause();
     const elapsed = Math.max(0, video.currentTime - clip.start);
     if (document.activeElement !== scrub) scrub.value = elapsed;
@@ -243,14 +251,15 @@ export function editorView(root, { go, render, update }) {
     const font = h("select", {}, ["Arial Black", "Impact", "Segoe UI Black", "Arial", "Verdana"].map((f) => h("option", { value: f }, f)));
     font.value = captions.font;
 
-    const lines = groupWords(clip.lines, captions.words).map((line) => {
+    const lines = groupWords(tidyWords(clip.lines), captions.words).map((line) => {
       const input = h("input", { value: line.map((w) => w.text).join(" ") });
       input.onchange = async () => {
         const tokens = input.value.trim().split(/\s+/).filter(Boolean);
         const start = line[0].start;
+        const from = clip.lines.findIndex((w) => w.start >= start - 0.01);
         const step = (line.at(-1).end - start) / Math.max(1, tokens.length);
         const words = tokens.map((text, i) => ({ text, start: start + i * step, end: start + (i + 1) * step }));
-        clip.lines.splice(clip.lines.indexOf(line[0]), line.length, ...words);
+        clip.lines.splice(from, line.length, ...words);
         clip.words = clip.lines;
         await projectApi(`/clips/${clip.id}`, { words: clip.words });
         panel.replaceChildren(...captionPanel());
@@ -274,13 +283,19 @@ export function editorView(root, { go, render, update }) {
       h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
       scopeControls(),
       h("h2", {}, "Next"),
-      h("button", { className: "primary", onclick: () => go("publish") }, "Export and publish"),
+      h("button", { className: "primary", onclick: () => go("sound") }, "Cuts and sounds"),
       h("h2", {}, "Fix words"),
       h("div", { className: "lines" }, lines),
     ];
   }
 
-  const panel = h("aside", { className: "panel" }, state.step === "framing" ? framingPanel() : captionPanel());
+  const contents = () => {
+    if (state.step === "framing") return framingPanel();
+    if (state.step === "captions") return captionPanel();
+    return soundPanel({ clip, style, save, go, render, time: () => Math.max(0, video.currentTime - clip.start),
+      seek: (value) => (video.currentTime = clip.start + value), scope: scopeControls });
+  };
+  const panel = h("aside", { className: "panel" }, contents());
   const strip = h("div", { className: "strip" }, clips.map((other, index) => h("button", {
     className: index === state.selected ? "on" : "",
     onclick: async () => {
@@ -297,8 +312,19 @@ export function editorView(root, { go, render, update }) {
   buildBoxes();
   tick();
 
+  const keys = (event) => {
+    if (event.target.closest("input, textarea, select, button, dialog")) return;
+    if (event.code === "Space") play.click();
+    else if (event.code === "ArrowLeft") video.currentTime = Math.max(clip.start, video.currentTime - 1);
+    else if (event.code === "ArrowRight") video.currentTime = Math.min(clip.end, video.currentTime + 1);
+    else return;
+    event.preventDefault();
+  };
+  document.addEventListener("keydown", keys);
+
   return () => {
     cancelAnimationFrame(frame);
     video.pause();
+    document.removeEventListener("keydown", keys);
   };
 }

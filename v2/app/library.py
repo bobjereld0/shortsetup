@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from . import jobs, pipeline, store
 
-EXPORT_NAME = re.compile(r"\d{2} .*\.mp4")
+EXPORT_NAME = re.compile(r"\d{2} .*\.(mp4|jpg)")
 
 
 def source_files(project_id):
@@ -107,6 +107,7 @@ def remove(project_id, what, forever):
         def forget(current):
             for clip in current["clips"]:
                 clip.pop("file", None)
+                clip.pop("thumb", None)
 
         store.update_project(project_id, forget)
     if what == "project":

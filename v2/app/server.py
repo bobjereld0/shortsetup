@@ -1,14 +1,16 @@
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import jobs, library, pipeline, store, youtube
+from . import jobs, library, pipeline, sfx, store, updater, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".css": "text/css; charset=utf-8", ".mp4": "video/mp4"}
+         ".css": "text/css; charset=utf-8", ".mp4": "video/mp4",
+         ".jpg": "image/jpeg", ".wav": "audio/wav"}
 
 
 def public_settings():
@@ -27,6 +29,7 @@ def project_view(project_id):
     for clip in project["clips"]:
         if clip["status"] == "kept":
             clip["lines"] = pipeline.words_for(project, clip)
+            clip["cuts"] = pipeline.cut_ranges(project, clip)
     has_source = (store.project_dir(project_id) / "source.mp4").exists()
     return {**project, "has_source": has_source, "job": jobs.status(project_id)}
 
@@ -57,11 +60,15 @@ def change_clip(project_id, clip_id, body):
             start = max(0, float(body.get("start", clip["start"])))
             end = min(project["duration"], float(body.get("end", clip["end"])))
             if 3 <= end - start <= 180:
+                moved = start - clip["start"]
+                clip["sounds"] = [{**s, "at": s["at"] - moved} for s in clip.get("sounds") or []
+                                  if 0 <= s["at"] - moved <= end - start]
+                clip["restored"] = [point - moved for point in clip.get("restored") or []]
                 pipeline.retime(project, clip, round(start, 2), round(end, 2))
-        for key in ("style", "words", "post"):
+        for key in ("style", "words", "post", "sounds", "restored"):
             if key in body:
-                clip[key] = body[key]
-        if {"start", "end", "style", "words"} & body.keys():
+                clip[key] = store.complete(body[key]) if key == "style" else body[key]
+        if {"start", "end", "style", "words", "sounds", "restored"} & body.keys():
             clip.pop("file", None)
         pipeline.fill_slots(project)
 
@@ -75,7 +82,7 @@ def change_clip(project_id, clip_id, body):
 def project_action(project_id, action, body):
     if action == "style":
         def apply(project):
-            project["style"] = body["style"]
+            project["style"] = store.complete(body["style"])
             for clip in project["clips"]:
                 clip.pop("file", None)
         store.update_project(project_id, apply)
@@ -85,9 +92,11 @@ def project_action(project_id, action, body):
         work = pipeline.top_up if ready and has_source else pipeline.prepare
         jobs.start(project_id, lambda report: work(project_id, report))
     elif action == "export":
-        jobs.start(project_id, lambda report: pipeline.export(project_id, report))
-    elif action == "posts":
-        jobs.start(project_id, lambda report: pipeline.write_posts(project_id, report))
+        jobs.start(project_id, lambda report: pipeline.export_all(project_id, report))
+    elif action == "thumbnail":
+        if jobs.status(project_id)["busy"]:
+            raise ValueError("Wait for the current task to finish")
+        pipeline.make_thumbnail(project_id, body["clip"], body.get("another") is True, body.get("text"))
     elif action == "publish":
         if body.get("privacy") not in ("private", "unlisted", "public"):
             raise ValueError("Choose who can see the videos")
@@ -165,6 +174,19 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
+            if url.path == "/api/sfx":
+                return self.reply(200, {"sounds": sfx.catalog(), "job": jobs.status("sfx")})
+            if url.path == "/api/update":
+                return self.reply(200, updater.check())
+            if parts[0] == "sfx" and len(parts) == 2:
+                found = sfx.find(parts[1])
+                return self.send_file(found[0]) if found else self.reply(404, {"error": "Not found"})
+            if parts[0] == "thumb" and len(parts) == 3:
+                clips = store.load_project(parts[1])["clips"]
+                image = next((c.get("thumb") for c in clips if c["id"] == parts[2]), None)
+                if not image or not Path(image["file"]).is_file():
+                    return self.reply(404, {"error": "Not found"})
+                return self.send_file(Path(image["file"]))
             if url.path == "/api/library":
                 return self.reply(200, library.overview())
             if parts[:2] == ["api", "projects"] and len(parts) == 3:
@@ -213,6 +235,12 @@ class Handler(BaseHTTPRequestHandler):
             if not name:
                 raise ValueError("Name the preset")
             return store.save_preset(name, body.get("style"))
+        if parts == ["api", "update"]:
+            return updater.apply()
+        if parts == ["api", "sfx"]:
+            if not jobs.status("sfx")["busy"]:
+                jobs.start("sfx", sfx.install)
+            return {"job": jobs.status("sfx")}
         if parts == ["api", "projects"]:
             return create(body)
         if len(parts) == 3 and parts[:2] == ["api", "library"]:

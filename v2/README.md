@@ -8,7 +8,7 @@ Turns a long video into vertical shorts on your own PC.
 irm "https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install.ps1" | iex
 ```
 
-Then double-click **Shorts Studio.bat** in Documents. Run the install command again to update.
+Then double-click **Shorts Studio.bat** in Documents. When the repository changes, an **Update available** button appears in the app.
 
 ## Install (Linux)
 
@@ -28,7 +28,8 @@ curl -fsSL https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install
 2. Keep or skip each clip. Skipped clips are replaced.
 3. Trim clips and place the crop boxes: fill screen, two part, or full screen. Save the setup as a preset.
 4. Adjust captions.
-5. Export, edit the titles and descriptions, then publish or schedule to YouTube.
+5. Pauses are cut automatically. Choose sound effects, or keep a pause.
+6. Export all, check the thumbnails, titles and descriptions, then publish or schedule to YouTube.
 
 ## What runs where
 
@@ -41,3 +42,5 @@ Exports are saved in `Documents\Shorts`. On Linux, data is in `~/.local/share/Sh
 Use **Storage** in the app to move files to Trash or delete them. On Linux, data is in `~/.local/share/ShortsStudio/data` and exports are in `~/Documents/Shorts`.
 
 Use **Storage** in the app to move files to Trash or delete them.
+
+Sound effects come from [SFX Kit](https://github.com/wyzowl/sfx-kit) (CC0), downloaded on first use.

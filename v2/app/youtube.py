@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import secrets
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -111,3 +112,24 @@ def upload(path, post, privacy, publish_at, for_kids, progress):
             headers={"Content-Type": "video/mp4", "Content-Length": str(size)},
         ))
     return f"https://youtube.com/shorts/{video['id']}"
+
+
+def set_thumbnail(video_id, image, waiting):
+    access = _token({"grant_type": "refresh_token", "refresh_token": settings()["youtube_token"]})["access_token"]
+    headers = {"Authorization": f"Bearer {access}"}
+    for _ in range(36):
+        waiting()
+        data = _request(urllib.request.Request(
+            f"https://www.googleapis.com/youtube/v3/videos?part=processingDetails&id={video_id}", headers=headers))[1]
+        items = data.get("items") or [{}]
+        state = items[0].get("processingDetails", {}).get("processingStatus")
+        if state == "succeeded":
+            break
+        if state in ("failed", "terminated"):
+            raise RuntimeError("YouTube could not process the video")
+        time.sleep(5)
+    else:
+        raise RuntimeError("YouTube is still processing. Set it later in Studio")
+    _request(urllib.request.Request(
+        f"https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={video_id}",
+        data=image.read_bytes(), headers={**headers, "Content-Type": "image/jpeg"}))

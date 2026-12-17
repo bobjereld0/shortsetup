@@ -3,7 +3,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import cuts, sfx
 from .captions import ass
+from .media import probe
 
 WIDTH, HEIGHT = 1080, 1920
 
@@ -20,44 +22,83 @@ def _cover(width, height):
     return f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
 
 
-def filtergraph(style):
+def filtergraph(style, label="0:v"):
     boxes = style["boxes"]
     if style["layout"] == "split":
         top = round(HEIGHT * min(0.7, max(0.2, style["split"])) / 2) * 2
         return (
-            f"[0:v]split=2[a][b];[a]{_crop(boxes['top'])},{_cover(WIDTH, top)}[t];"
+            f"[{label}]split=2[a][b];[a]{_crop(boxes['top'])},{_cover(WIDTH, top)}[t];"
             f"[b]{_crop(boxes['bottom'])},{_cover(WIDTH, HEIGHT - top)}[u];[t][u]vstack"
         )
     if style["layout"] == "full":
         return (
-            f"[0:v]split=2[a][b];[a]{_cover(270, 480)},gblur=sigma=8,scale={WIDTH}:{HEIGHT},setsar=1[back];"
+            f"[{label}]split=2[a][b];[a]{_cover(270, 480)},gblur=sigma=8,scale={WIDTH}:{HEIGHT},setsar=1[back];"
             f"[b]{_crop(boxes['full'])},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:"
             "force_divisible_by=2,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2"
         )
-    return f"[0:v]{_crop(boxes['fill'])},{_cover(WIDTH, HEIGHT)}"
+    return f"[{label}]{_crop(boxes['fill'])},{_cover(WIDTH, HEIGHT)}"
+
+
+def run(arguments, folder, duration=None, progress=None):
+    process = subprocess.Popen(
+        ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1", *arguments],
+        cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        encoding="utf-8", errors="replace",
+    )
+    for line in process.stdout:
+        match = re.match(r"out_time_us=(\d+)", line)
+        if match and progress:
+            progress(min(1, int(match.group(1)) / 1e6 / duration))
+    errors = process.stderr.read()
+    if process.wait():
+        raise RuntimeError(f"Export failed: {errors.strip()[-400:]}")
 
 
 def render(source, clip, style, words, target, progress):
-    duration = clip["end"] - clip["start"]
+    length = clip["end"] - clip["start"]
+    ranges = cuts.removed(words, length, style["cuts"], clip.get("restored") or [])
+    segments = cuts.kept(ranges, length)
+    duration = sum(end - start for start, end in segments)
+    has_audio = probe(source)["audio"] is not None
     target.parent.mkdir(parents=True, exist_ok=True)
+    parts, video, audio = [], "0:v", "0:a" if has_audio else None
+    if ranges:
+        joined = ""
+        for index, (start, end) in enumerate(segments):
+            parts.append(f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]")
+            joined += f"[v{index}]"
+            if has_audio:
+                fade = max(0, end - start - 0.02)
+                parts.append(f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,"
+                             f"afade=t=in:d=0.02,afade=t=out:st={fade:.3f}:d=0.02[a{index}]")
+                joined += f"[a{index}]"
+        parts.append(f"{joined}concat=n={len(segments)}:v=1:a={int(has_audio)}[cv]" + ("[ca]" if has_audio else ""))
+        video, audio = "cv", "ca" if has_audio else None
     with tempfile.TemporaryDirectory() as folder:
-        graph = filtergraph(style)
+        graph = filtergraph(style, video)
         if style["captions"]["enabled"] and words:
-            Path(folder, "captions.ass").write_text(ass(words, style["captions"]), encoding="utf-8")
+            Path(folder, "captions.ass").write_text(ass(cuts.remap(words, ranges), style["captions"]), encoding="utf-8")
             graph += ",ass=captions.ass"
-        process = subprocess.Popen(
-            ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
-             "-ss", f"{clip['start']:.3f}", "-t", f"{duration:.3f}", "-i", str(Path(source).resolve()),
-             "-filter_complex", graph + "[out]", "-map", "[out]", "-map", "0:a:0?",
+        parts.append(graph + "[out]")
+        inputs = ["-ss", f"{clip['start']:.3f}", "-t", f"{length:.3f}", "-i", str(Path(source).resolve())]
+        sounds = sfx.placements(style["sfx"], clip.get("sounds"), ranges, segments)
+        mapped = audio
+        if sounds:
+            labels = ""
+            for number, (path, start) in enumerate(sounds, 1):
+                inputs += ["-i", str(path)]
+                trim = f"atrim=start={-start:.3f},asetpts=PTS-STARTPTS," if start < 0 else ""
+                parts.append(f"[{number}:a]{trim}aformat=sample_rates=48000:channel_layouts=stereo,"
+                             f"volume={float(style['sfx']['volume'])}dB,adelay={round(max(0, start) * 1000)}:all=1[s{number}]")
+                labels += f"[s{number}]"
+            if audio:
+                parts.append(f"[{audio}]aformat=sample_rates=48000:channel_layouts=stereo[base]")
+            else:
+                parts.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={duration:.3f}[base]")
+            parts.append(f"[base]{labels}amix=inputs={len(sounds) + 1}:duration=first:normalize=0,alimiter=limit=0.97[mix]")
+            mapped = "mix"
+        sound_map = [] if mapped is None else ["-map", mapped if mapped == "0:a" else f"[{mapped}]"]
+        run([*inputs, "-filter_complex", ";".join(parts), "-map", "[out]", *sound_map,
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(target).resolve())],
-            cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            encoding="utf-8", errors="replace",
-        )
-        for line in process.stdout:
-            match = re.match(r"out_time_us=(\d+)", line)
-            if match:
-                progress(min(1, int(match.group(1)) / 1e6 / duration))
-        errors = process.stderr.read()
-        if process.wait():
-            raise RuntimeError(f"Export failed: {errors.strip()[-400:]}")
+            folder, duration, progress)

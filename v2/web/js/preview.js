@@ -2,6 +2,17 @@ import { OUT_W, OUT_H, topHeight } from "./geometry.js";
 
 const emRatio = { "Arial Black": 0.71, Impact: 0.82, Arial: 0.87, Verdana: 0.82, "Segoe UI Black": 0.75 };
 
+export function tidyWords(words) {
+  const result = [];
+  for (const word of [...words].sort((a, b) => a.start - b.start)) {
+    const last = result.at(-1);
+    const start = last ? Math.max(word.start, last.start + 0.05) : Math.max(0, word.start);
+    if (last) last.end = Math.min(last.end, start);
+    result.push({ text: word.text, start, end: Math.max(word.end, start + 0.05) });
+  }
+  return result;
+}
+
 export function groupWords(words, size) {
   const lines = [];
   let line = [];
@@ -38,10 +49,10 @@ function place(context, video, box, dx, dy, dw, dh, mode) {
 }
 
 function captionAt(words, style, time) {
-  const lines = groupWords(words, style.words);
+  const lines = groupWords(tidyWords(words), style.words);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    const end = Math.min(line.at(-1).end + 0.4, lines[i + 1]?.[0].start ?? Infinity);
+    const end = Math.min(line.at(-1).end + 0.3, lines[i + 1]?.[0].start ?? Infinity);
     if (time >= line[0].start && time < end) {
       let active = 0;
       line.forEach((word, index) => {
@@ -50,7 +61,7 @@ function captionAt(words, style, time) {
       return { line, active };
     }
   }
-  return lines.length ? { line: lines[0], active: 0 } : null;
+  return lines.length && time < lines[0][0].start ? { line: lines[0], active: 0 } : null;
 }
 
 function drawCaption(context, words, style, time) {

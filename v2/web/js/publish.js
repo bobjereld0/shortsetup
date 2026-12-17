@@ -4,7 +4,19 @@ const options = { privacy: "private", forKids: false, later: false, start: "", e
 
 const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
-function postCard(clip, index) {
+function thumbnail(clip, update) {
+  if (!clip.thumb) return null;
+  const change = async (body) => update(await projectApi("/thumbnail", { clip: clip.id, ...body }));
+  const text = h("input", { value: clip.thumb.text, maxLength: 80 });
+  text.onchange = () => change({ text: text.value });
+  return h("div", { className: "thumbnail" },
+    h("img", { src: `/thumb/${state.project.id}/${clip.id}?v=${clip.thumb.version}`, alt: "Thumbnail" }),
+    h("div", {},
+      field("Thumbnail text", text),
+      h("button", { onclick: () => change({ another: true }) }, "Use another frame")));
+}
+
+function postCard(clip, index, update) {
   const save = () => saveLater(`post-${clip.id}`, () => projectApi(`/clips/${clip.id}`, { post: clip.post }));
   const edit = (element, key) => {
     element.oninput = () => {
@@ -19,6 +31,8 @@ function postCard(clip, index) {
   return h("article", { className: "card" }, h("div", { className: "body" },
     h("strong", {}, `${index + 1}. ${clip.title}`),
     h("div", { className: "dim" }, clip.file ? clip.file : "Not exported yet"),
+    thumbnail(clip, update),
+    clip.thumb_note ? h("div", { className: "danger" }, clip.thumb_note) : null,
     clip.post ? [
       field("Title", edit(h("input", { value: clip.post.title, maxLength: 100 }), "title")),
       field("Description and hashtags", edit(h("textarea", { rows: 5, value: clip.post.description }), "description")),
@@ -35,19 +49,7 @@ export function publishView(root, { update, go }) {
     await flush();
     update(await projectApi(`/${name}`, body));
   };
-  const waitFor = () => new Promise((resolve, reject) => {
-    const check = () => {
-      if (state.project.job.error) reject(new Error(state.project.job.error));
-      else if (!state.project.job.busy) resolve();
-      else setTimeout(check, 500);
-    };
-    check();
-  });
-  const exportAll = async () => {
-    await act("export");
-    await waitFor();
-    await act("posts");
-  };
+  const exportAll = () => act("export");
 
   const privacy = h("select", {}, ["private", "unlisted", "public"].map((v) => h("option", { value: v }, v[0].toUpperCase() + v.slice(1))));
   privacy.value = options.privacy;
@@ -85,8 +87,8 @@ export function publishView(root, { update, go }) {
       h("div", { className: "row" },
         h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder"),
         h("button", { onclick: () => go("library") }, "Manage storage"),
-        h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export and write posts"))),
-    h("div", { className: "cards" }, clips.map(postCard)),
+        h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export all"))),
+    h("div", { className: "cards" }, clips.map((clip, index) => postCard(clip, index, update))),
     h("div", { className: "narrow" },
       h("h2", {}, "YouTube"),
       channel ? [

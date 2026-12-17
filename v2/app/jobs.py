@@ -9,6 +9,10 @@ def status(key):
     return dict(_jobs.get(key, {"busy": False, "label": "", "progress": 0, "error": ""}))
 
 
+def any_busy():
+    return any(job["busy"] for job in list(_jobs.values()))
+
+
 def report(key, label, progress=None):
     _jobs[key].update(label=label, progress=progress)
 

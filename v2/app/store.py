@@ -36,7 +36,16 @@ DEFAULT_STYLE = {
         "uppercase": True,
         "words": 3,
     },
+    "cuts": {"enabled": True, "gap": 0.7},
+    "sfx": {"enabled": True, "transition": "whoosh-fast-soft", "intro": "", "volume": 0},
 }
+
+
+def complete(style):
+    if style is None:
+        return None
+    return {**DEFAULT_STYLE, **style,
+            **{key: {**DEFAULT_STYLE[key], **style.get(key, {})} for key in ("captions", "cuts", "sfx", "boxes")}}
 
 
 def read_json(path, fallback):
@@ -63,7 +72,7 @@ def save_settings(changes):
 
 
 def presets():
-    return read_json(DATA / "presets.json", {})
+    return {name: complete(style) for name, style in read_json(DATA / "presets.json", {}).items()}
 
 
 def save_preset(name, style):
@@ -88,6 +97,9 @@ def load_project(project_id):
         project = read_json(project_dir(project_id) / "project.json", None)
     if project is None:
         raise ValueError("Unknown project")
+    project["style"] = complete(project["style"])
+    for clip in project["clips"]:
+        clip["style"] = complete(clip["style"])
     return project
 
 

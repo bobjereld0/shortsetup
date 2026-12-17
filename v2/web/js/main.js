@@ -6,8 +6,8 @@ import { publishView } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { libraryView } from "./library.js";
 
-const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, publish: publishView, library: libraryView };
-const labels = { source: "1 Video", clips: "2 Clips", framing: "3 Framing", captions: "4 Captions", publish: "5 Publish" };
+const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
+const labels = { source: "1 Video", clips: "2 Clips", framing: "3 Framing", captions: "4 Captions", sound: "5 Sound", publish: "6 Publish" };
 let cleanup = null;
 let timer = null;
 let shown = "";
@@ -17,7 +17,7 @@ const unlocked = (step) => step === "source" || (state.project?.ready && (step =
 function signature() {
   const project = state.project;
   if (!project) return "";
-  const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0]);
+  const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0, c.thumb?.version, c.thumb_note]);
   return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, clips]);
 }
 
@@ -101,4 +101,21 @@ window.addEventListener("unhandledrejection", (event) => toast(event.reason.mess
 
 state.home = await api("home");
 render();
+const updateButton = document.getElementById("update");
+api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
+updateButton.onclick = async () => {
+  await flush();
+  updateButton.disabled = true;
+  updateButton.textContent = "Updating...";
+  try {
+    const result = await api("update", {});
+    if (!result.restarting) return location.reload();
+    const wait = () => setTimeout(() => fetch("/api/home").then(() => location.reload()).catch(wait), 1500);
+    wait();
+  } catch (error) {
+    updateButton.disabled = false;
+    updateButton.textContent = "Update available";
+    throw error;
+  }
+};
 if (!state.home.settings.has_key) openSettings(render);
