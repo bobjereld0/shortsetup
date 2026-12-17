@@ -116,21 +116,21 @@ export function soundPanel({ clip, style, save, go, render, time, seek, scope })
     ];
 
     holder.replaceChildren(
-      h("h2", {}, "Dead space"),
-      h("label", { className: "row" }, enabled, "Cut pauses automatically"),
-      field(`Cut pauses longer than ${cuts.gap}s`, gap),
-      h("p", { className: "dim" }, `${clip.cuts.length} cuts, ${saved.toFixed(1)}s removed from this clip.`),
-      h("div", { className: "sounds" }, clip.cuts.map(([from, to]) => h("div", { className: "row spread" },
-        h("button", { onclick: () => seek(Math.max(0, from - 1)) }, `${clock(from)} (${(to - from).toFixed(1)}s)`),
-        h("button", { onclick: () => changeClip({ restored: [...restored, (from + to) / 2] }) }, "Keep this pause")))),
-      restored.length ? h("button", { onclick: () => changeClip({ restored: [] }) }, "Cut kept pauses again") : "",
-      h("h2", {}, "Sound effects"),
-      h("label", { className: "row" }, effects, "Add sound effects"),
-      ...soundControls,
-      h("h2", {}, "Settings"),
-      scope(),
-      h("h2", {}, "Next"),
-      h("button", { className: "primary", onclick: () => go("publish") }, "Export and publish"));
+      h("section", {},
+        h("h2", {}, "Dead space"),
+        h("label", { className: "check" }, enabled, "Cut pauses automatically"),
+        field(`Cut pauses longer than ${cuts.gap}s`, gap),
+        h("p", { className: "dim" }, `${clip.cuts.length} cuts, ${saved.toFixed(1)}s removed from this clip.`),
+        h("div", { className: "sounds" }, clip.cuts.map(([from, to]) => h("div", { className: "row spread" },
+          h("button", { className: "quiet", title: "Jump to this cut", onclick: () => seek(Math.max(0, from - 1)) }, `${clock(from)} (${(to - from).toFixed(1)}s)`),
+          h("button", { onclick: () => changeClip({ restored: [...restored, (from + to) / 2] }) }, "Keep this pause")))),
+        restored.length ? h("button", { onclick: () => changeClip({ restored: [] }) }, "Cut kept pauses again") : ""),
+      h("section", {},
+        h("h2", {}, "Sound effects"),
+        h("label", { className: "check" }, effects, "Add sound effects"),
+        ...soundControls,
+        scope()),
+      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("publish") }, "Next: export and publish")));
   }
 
   build();

@@ -1,4 +1,5 @@
 import { state, h, api } from "./core.js";
+import { icon } from "./icons.js";
 
 const readable = (bytes) => {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
@@ -32,7 +33,7 @@ export function libraryView(root, { open, render }) {
     video.load();
   });
 
-  const show = (item, name) => h("button", { onclick: () => api(`library/${item.id}/show`, { name }) }, "Show in folder");
+  const show = (item, name) => h("button", { onclick: () => api(`library/${item.id}/show`, { name }) }, icon("folder"), "Show in folder");
   const file = (item, name) => `/files/${item.id}/${encodeURIComponent(name)}`;
   const player = (src, poster) => {
     const video = h("video", { src, controls: true, preload: poster ? "none" : "metadata", playsInline: true });
@@ -57,18 +58,23 @@ export function libraryView(root, { open, render }) {
     h("button", { disabled: item.busy || bytes === 0, onclick: () => remove(item, what, false, label.toLowerCase()) }, "Move to Trash"),
     h("button", { className: "danger", disabled: item.busy || bytes === 0, onclick: () => remove(item, what, true, label.toLowerCase()) }, "Delete forever"));
 
-  root.append(
+  const page = h("div", { className: "page" });
+  root.append(page);
+  page.append(
     h("h1", {}, `Storage: ${readable(total)}`),
     h("p", { className: "dim" }, "Removing files here does not touch videos already on YouTube, or your own original files. Trash still uses disk space until you empty it."),
     items.length ? h("div", { className: "items" }, items.map((item) => h("article", { className: "card" }, h("div", { className: "body" },
       h("div", { className: "row spread" },
         h("h3", {}, item.title),
         h("button", { onclick: () => open(item.id) }, "Open")),
-      h("div", { className: "dim" }, `${item.origin} \u00b7 ${item.published ? `${item.published} published` : "Nothing published yet"}`),
+      h("div", { className: "origin dim" },
+        h("span", { title: item.origin }, item.origin),
+        h("span", {}, item.published ? `${item.published} published` : "Nothing published yet")),
       source(item),
       shorts(item),
-      h("h2", {}, "Free up space"),
-      line(item, "source", "Downloaded video", item.source_bytes),
-      line(item, "exports", "Exported shorts", item.export_bytes),
-      line(item, "project", "Everything, including the project", null))))) : h("p", {}, "Nothing saved yet."));
+      h("div", { className: "cleanup" },
+        h("h2", {}, "Free up space"),
+        line(item, "source", "Downloaded video", item.source_bytes),
+        line(item, "exports", "Exported shorts", item.export_bytes),
+        line(item, "project", "Everything, including the project", null)))))) : h("p", { className: "dim" }, "Nothing saved yet. Videos you add show up here."));
 }

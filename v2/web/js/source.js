@@ -1,4 +1,5 @@
 import { state, h, field, api } from "./core.js";
+import { icon } from "./icons.js";
 
 export function sourceView(root, { open }) {
   const source = h("input", { placeholder: "YouTube, Twitch or Kick link, or a file path", required: true });
@@ -8,6 +9,7 @@ export function sourceView(root, { open }) {
   const submit = h("button", { className: "primary" }, "Find clips");
 
   const form = h("form", {
+    className: "form",
     onsubmit: async (event) => {
       event.preventDefault();
       submit.disabled = true;
@@ -25,7 +27,8 @@ export function sourceView(root, { open }) {
 
   root.append(h("div", { className: "narrow" },
     h("h1", {}, "New video"),
+    h("p", { className: "dim" }, "Paste a long video or stream. You choose which clips to keep before anything is exported."),
     form,
     state.home.projects.length ? h("h2", {}, "Recent") : null,
-    h("div", { className: "recent" }, state.home.projects.map((p) => h("button", { onclick: () => open(p.id) }, p.title)))));
+    h("div", { className: "recent" }, state.home.projects.map((p) => h("button", { onclick: () => open(p.id) }, h("span", {}, p.title), icon("arrow"))))));
 }

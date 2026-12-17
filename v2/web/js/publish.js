@@ -1,4 +1,5 @@
-import { state, h, field, projectApi, keptClips, saveLater, flush } from "./core.js";
+import { state, h, field, api, projectApi, keptClips, saveLater, flush } from "./core.js";
+import { icon } from "./icons.js";
 
 const options = { privacy: "private", forKids: false, later: false, start: "", every: 24, skip: new Set() };
 
@@ -28,9 +29,14 @@ function postCard(clip, index, update) {
   const include = h("input", { type: "checkbox", checked: !options.skip.has(clip.id) });
   include.onchange = () => (include.checked ? options.skip.delete(clip.id) : options.skip.add(clip.id));
 
-  return h("article", { className: "card" }, h("div", { className: "body" },
-    h("strong", {}, `${index + 1}. ${clip.title}`),
-    h("div", { className: "dim" }, clip.file ? clip.file : "Not exported yet"),
+  const name = clip.file?.split(/[\\/]/).pop();
+
+  return h("article", { className: "card publish-card" }, h("div", { className: "body" },
+    h("h3", {}, `${index + 1}. ${clip.title}`),
+    name ? h("div", { className: "file" },
+      h("span", { className: "dim", title: clip.file }, name),
+      h("button", { onclick: () => api(`library/${state.project.id}/show`, { name }) }, icon("folder"), "Show in folder"))
+      : h("p", { className: "dim" }, "Not exported yet. Export all makes the video, thumbnail and post."),
     thumbnail(clip, update),
     clip.thumb_note ? h("div", { className: "danger" }, clip.thumb_note) : null,
     clip.post ? [
@@ -38,7 +44,7 @@ function postCard(clip, index, update) {
       field("Description and hashtags", edit(h("textarea", { rows: 5, value: clip.post.description }), "description")),
     ] : null,
     clip.url ? h("a", { href: clip.url, target: "_blank", rel: "noreferrer" }, clip.url)
-      : h("label", { className: "row" }, include, "Include when publishing")));
+      : h("label", { className: "check" }, include, "Include when publishing")));
 }
 
 export function publishView(root, { update, go }) {
@@ -81,7 +87,9 @@ export function publishView(root, { update, go }) {
 
   const ready = clips.every((c) => c.file && c.post);
 
-  root.append(
+  const page = h("div", { className: "page" });
+  root.append(page);
+  page.append(
     h("div", { className: "row spread" },
       h("h1", {}, "Export and publish"),
       h("div", { className: "row" },
@@ -89,15 +97,15 @@ export function publishView(root, { update, go }) {
         h("button", { onclick: () => go("library") }, "Manage storage"),
         h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export all"))),
     h("div", { className: "cards" }, clips.map((clip, index) => postCard(clip, index, update))),
-    h("div", { className: "narrow" },
+    h("section", { className: "youtube" },
       h("h2", {}, "YouTube"),
       channel ? [
         h("div", { className: "row" },
           field("Who can see it", privacy),
           field("Date and time", start),
           field("Hours between", every)),
-        h("label", { className: "row" }, later, "Schedule for this time (goes public then)"),
-        h("label", { className: "row" }, kids, "These videos are made for kids"),
-        h("p", {}, h("button", { className: "primary", disabled: busy || !ready, onclick: publish }, `Publish to ${channel}`)),
+        h("label", { className: "check" }, later, "Schedule for this time (goes public then)"),
+        h("label", { className: "check" }, kids, "These videos are made for kids"),
+        h("button", { className: "primary", disabled: busy || !ready, onclick: publish }, `Publish to ${channel}`),
       ] : h("p", { className: "dim" }, "Connect your channel in Settings to publish from here.")));
 }

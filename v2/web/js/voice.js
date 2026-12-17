@@ -1,4 +1,5 @@
 import { state, h, projectApi, flush, clock } from "./core.js";
+import { icon } from "./icons.js";
 
 let armed = false;
 
@@ -26,7 +27,7 @@ export function voiceTimeline(clip, video, render) {
   const timeline = h("div", { className: `timeline ${armed ? "armed" : ""}` },
     clip.cuts.map(([from, to]) => block("cut", from, to)),
     ranges.map(([from, to], index) => {
-      const remove = h("button", { title: "Remove" }, "\u2715");
+      const remove = h("button", { title: "Remove this part", "aria-label": "Remove this part" }, icon("close"));
       remove.onpointerdown = (event) => event.stopPropagation();
       remove.onclick = () => save(ranges.filter((_, i) => i !== index));
       return block("high", from, to, remove);

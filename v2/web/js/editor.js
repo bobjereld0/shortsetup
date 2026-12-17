@@ -2,6 +2,7 @@ import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } 
 import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle, maxWidth, sizeBox } from "./geometry.js";
 import { draw, groupWords, tidyWords } from "./preview.js";
 import { soundPanel, soundPlayer } from "./sound.js";
+import { icon } from "./icons.js";
 import { voiceTimeline } from "./voice.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -23,6 +24,7 @@ export function editorView(root, { go, render, update }) {
 
   const video = h("video", { src: `/media/${project.id}#t=${clip.start}`, preload: "auto", playsInline: true });
   const stage = h("div", { className: "stage" }, video);
+  stage.style.setProperty("--ratio", project.width / project.height);
   const canvas = h("canvas", { width: OUT_W, height: OUT_H });
   const context = canvas.getContext("2d");
 
@@ -76,12 +78,12 @@ export function editorView(root, { go, render, update }) {
     update(await projectApi(`/clips/${clip.id}`, { [edge]: clip[edge] + amount }));
   }
 
-  const trim = (edge, label) => h("div", { className: "row" },
-    h("span", { className: "dim" }, label),
-    [-2, -0.5, 0.5, 2].map((amount) => h("button", { onclick: () => retime(edge, amount) }, `${amount > 0 ? "+" : ""}${amount}s`)));
+  const trim = (edge, label) => h("div", { className: "trimmer" },
+    h("span", {}, label),
+    h("div", { className: "group" }, [-2, -0.5, 0.5, 2].map((amount) =>
+      h("button", { onclick: () => retime(edge, amount) }, `${amount > 0 ? "+" : ""}${amount}s`))));
   const lengthControls = h("div", { className: "trim" },
-    h("strong", {}, `Length ${(clip.end - clip.start).toFixed(1)}s`),
-    h("span", { className: "dim" }, `${clock(clip.start)} to ${clock(clip.end)}`),
+    h("strong", { title: `${clock(clip.start)} to ${clock(clip.end)}` }, `Length ${(clip.end - clip.start).toFixed(1)}s`),
     trim("start", "Start"), trim("end", "End"));
 
   function buildBoxes() {
@@ -143,15 +145,15 @@ export function editorView(root, { go, render, update }) {
 
   const scrub = h("input", { type: "range", min: 0, max: clip.end - clip.start, step: 0.05, value: 0 });
   const time = h("span", { className: "dim" }, "0:00");
-  const play = h("button", {}, "Play");
+  const play = h("button", {}, icon("play"), "Play");
   scrub.oninput = () => (video.currentTime = clip.start + Number(scrub.value));
   play.onclick = () => {
     if (!video.paused) return video.pause();
     if (video.currentTime >= clip.end - 0.2 || video.currentTime < clip.start) video.currentTime = clip.start;
     video.play();
   };
-  video.onplay = () => (play.textContent = "Pause");
-  video.onpause = () => (play.textContent = "Play");
+  video.onplay = () => play.replaceChildren(icon("pause"), "Pause");
+  video.onpause = () => play.replaceChildren(icon("play"), "Play");
 
   const sounds = soundPlayer(clip, style);
   const voice = state.step === "sound" ? voiceTimeline(clip, video, render) : null;
@@ -180,7 +182,7 @@ export function editorView(root, { go, render, update }) {
       await projectApi(`/clips/${clip.id}`, { style: clip.style });
       render();
     };
-    return h("label", { className: "row" }, own, "Different settings for this clip only");
+    return h("label", { className: "check" }, own, "Different settings for this clip only");
   }
 
   function presetControls() {
@@ -206,7 +208,7 @@ export function editorView(root, { go, render, update }) {
       h("h2", {}, "Presets"),
       field("Apply", list),
       h("div", { className: "row" }, field("Save current as", name), h("button", { onclick: () => store(name.value.trim(), style()) }, "Save")),
-      h("button", { onclick: () => list.value && store(list.value, null) }, "Delete selected"),
+      h("button", { className: "quiet danger", onclick: () => list.value && store(list.value, null) }, "Delete selected preset"),
     ];
   }
 
@@ -230,15 +232,15 @@ export function editorView(root, { go, render, update }) {
       save();
     };
     return [
-      h("h2", {}, "Layout"),
-      h("div", { className: "row" }, buttons),
-      style().layout === "split" ? field("Height of top part", split) : "",
-      h("p", { className: "dim" }, "Drag a box to move it. Scroll over it or drag its corner to resize."),
-      ...sizeControls(),
-      scopeControls(),
-      ...presetControls(),
-      h("h2", {}, "Next"),
-      h("button", { className: "primary", onclick: () => go("captions") }, "Captions"),
+      h("section", {},
+        h("h2", {}, "Layout"),
+        h("div", { className: "segmented" }, buttons),
+        style().layout === "split" ? field("Height of top part", split) : "",
+        h("p", { className: "dim" }, "Drag a box to move it. Scroll over it or drag its corner to resize."),
+        ...sizeControls(),
+        scopeControls()),
+      h("section", {}, ...presetControls()),
+      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("captions") }, "Next: captions", icon("arrow"))),
     ];
   }
 
@@ -274,21 +276,20 @@ export function editorView(root, { go, render, update }) {
     words.onchange = () => panel.replaceChildren(...captionPanel());
 
     return [
-      h("h2", {}, "Style"),
-      h("label", { className: "row" }, bind(h("input", { type: "checkbox", checked: captions.enabled }), "enabled", (e) => e.checked), "Auto captions"),
-      field("Font", bind(font, "font")),
-      field("Size", bind(h("input", { type: "range", min: 50, max: 160, value: captions.size }), "size", (e) => Number(e.value))),
-      field("Words at a time", words),
-      h("div", { className: "row" },
-        field("Text", bind(h("input", { type: "color", value: captions.color }), "color")),
-        field("Spoken word", bind(h("input", { type: "color", value: captions.highlight }), "highlight"))),
-      h("label", { className: "row" }, bind(h("input", { type: "checkbox", checked: captions.uppercase }), "uppercase", (e) => e.checked), "All capitals"),
-      h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
-      scopeControls(),
-      h("h2", {}, "Next"),
-      h("button", { className: "primary", onclick: () => go("sound") }, "Cuts and sounds"),
-      h("h2", {}, "Fix words"),
-      h("div", { className: "lines" }, lines),
+      h("section", {},
+        h("h2", {}, "Style"),
+        h("label", { className: "check" }, bind(h("input", { type: "checkbox", checked: captions.enabled }), "enabled", (e) => e.checked), "Auto captions"),
+        field("Font", bind(font, "font")),
+        field("Size", bind(h("input", { type: "range", min: 50, max: 160, value: captions.size }), "size", (e) => Number(e.value))),
+        field("Words at a time", words),
+        h("div", { className: "row" },
+          field("Text color", bind(h("input", { type: "color", value: captions.color }), "color")),
+          field("Spoken word color", bind(h("input", { type: "color", value: captions.highlight }), "highlight"))),
+        h("label", { className: "check" }, bind(h("input", { type: "checkbox", checked: captions.uppercase }), "uppercase", (e) => e.checked), "All capitals"),
+        h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
+        scopeControls()),
+      h("section", {}, h("h2", {}, "Fix words"), h("div", { className: "lines" }, lines)),
+      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("sound") }, "Next: cuts and sounds", icon("arrow"))),
     ];
   }
 
@@ -306,10 +307,10 @@ export function editorView(root, { go, render, update }) {
       state.selected = index;
       render();
     },
-  }, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`)));
+  }, h("span", {}, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`))));
 
   root.append(strip, h("div", { className: "editor" },
-    h("div", {}, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", lengthControls),
+    h("div", { className: "work" }, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", lengthControls),
     canvas,
     panel));
   buildBoxes();

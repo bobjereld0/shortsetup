@@ -1,4 +1,5 @@
 import { state, h, api, projectApi, keptClips, flush, toast } from "./core.js";
+import { icon } from "./icons.js";
 import { sourceView } from "./source.js";
 import { reviewView } from "./review.js";
 import { editorView } from "./editor.js";
@@ -8,7 +9,7 @@ import { libraryView } from "./library.js";
 import { installUpdate } from "./update.js";
 
 const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
-const labels = { source: "1 Video", clips: "2 Clips", framing: "3 Framing", captions: "4 Captions", sound: "5 Sound", publish: "6 Publish" };
+const labels = { source: "Video", clips: "Clips", framing: "Framing", captions: "Captions", sound: "Sound", publish: "Publish" };
 let cleanup = null;
 let timer = null;
 let shown = "";
@@ -40,8 +41,9 @@ export function render() {
   cleanup?.();
   cleanup = null;
   shown = signature();
-  document.getElementById("steps").replaceChildren(...Object.keys(labels).map((step) =>
-    h("button", { className: step === state.step ? "on" : "", disabled: !unlocked(step), onclick: () => go(step) }, labels[step])));
+  document.getElementById("steps").replaceChildren(...Object.keys(labels).map((step, index) =>
+    h("button", { className: step === state.step ? "on" : "", disabled: !unlocked(step), onclick: () => go(step) },
+      h("span", { className: "step-number" }, index + 1), labels[step])));
   const view = document.getElementById("view");
   view.replaceChildren();
   const project = state.project;
@@ -94,6 +96,8 @@ function poll() {
   }, 900);
 }
 
+document.getElementById("open-library").prepend(icon("storage"));
+document.getElementById("open-settings").prepend(icon("settings"));
 document.getElementById("home").onclick = () => go("source");
 document.getElementById("open-library").onclick = () => go("library");
 document.getElementById("open-settings").onclick = () => openSettings(render);
