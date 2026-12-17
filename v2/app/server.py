@@ -3,7 +3,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import jobs, pipeline, store, youtube
+from . import jobs, library, pipeline, store, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -27,7 +27,8 @@ def project_view(project_id):
     for clip in project["clips"]:
         if clip["status"] == "kept":
             clip["lines"] = pipeline.words_for(project, clip)
-    return {**project, "job": jobs.status(project_id)}
+    has_source = (store.project_dir(project_id) / "source.mp4").exists()
+    return {**project, "has_source": has_source, "job": jobs.status(project_id)}
 
 
 def clamp(value, low, high):
@@ -56,13 +57,12 @@ def change_clip(project_id, clip_id, body):
             start = max(0, float(body.get("start", clip["start"])))
             end = min(project["duration"], float(body.get("end", clip["end"])))
             if 3 <= end - start <= 180:
-                clip.update(start=round(start, 2), end=round(end, 2), words=None)
+                pipeline.retime(project, clip, round(start, 2), round(end, 2))
         for key in ("style", "words", "post"):
             if key in body:
                 clip[key] = body[key]
         if {"start", "end", "style", "words"} & body.keys():
             clip.pop("file", None)
-            clip.pop("url", None)
         pipeline.fill_slots(project)
 
     project = store.update_project(project_id, apply)
@@ -78,10 +78,11 @@ def project_action(project_id, action, body):
             project["style"] = body["style"]
             for clip in project["clips"]:
                 clip.pop("file", None)
-                clip.pop("url", None)
         store.update_project(project_id, apply)
     elif action == "retry":
-        work = pipeline.top_up if store.load_project(project_id)["ready"] else pipeline.prepare
+        ready = store.load_project(project_id)["ready"]
+        has_source = (store.project_dir(project_id) / "source.mp4").exists()
+        work = pipeline.top_up if ready and has_source else pipeline.prepare
         jobs.start(project_id, lambda report: work(project_id, report))
     elif action == "export":
         jobs.start(project_id, lambda report: pipeline.export(project_id, report))
@@ -164,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
+            if url.path == "/api/library":
+                return self.reply(200, library.overview())
             if parts[:2] == ["api", "projects"] and len(parts) == 3:
                 return self.reply(200, project_view(parts[2]))
             if parts[0] == "media" and len(parts) == 2:
@@ -212,6 +215,8 @@ class Handler(BaseHTTPRequestHandler):
             return store.save_preset(name, body.get("style"))
         if parts == ["api", "projects"]:
             return create(body)
+        if len(parts) == 3 and parts[:2] == ["api", "library"]:
+            return library.remove(parts[2], body.get("what"), body.get("forever") is True)
         if len(parts) == 4 and parts[:2] == ["api", "projects"]:
             return project_action(parts[2], parts[3], body)
         if len(parts) == 5 and parts[3] == "clips":

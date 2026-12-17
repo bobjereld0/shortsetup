@@ -4,8 +4,9 @@ import { reviewView } from "./review.js";
 import { editorView } from "./editor.js";
 import { publishView } from "./publish.js";
 import { openSettings } from "./settings.js";
+import { libraryView } from "./library.js";
 
-const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, publish: publishView };
+const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, publish: publishView, library: libraryView };
 const labels = { source: "1 Video", clips: "2 Clips", framing: "3 Framing", captions: "4 Captions", publish: "5 Publish" };
 let cleanup = null;
 let timer = null;
@@ -17,7 +18,7 @@ function signature() {
   const project = state.project;
   if (!project) return "";
   const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0]);
-  return JSON.stringify([project.ready, project.job.busy, project.job.error, clips]);
+  return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, clips]);
 }
 
 function jobBar() {
@@ -38,10 +39,15 @@ export function render() {
   cleanup?.();
   cleanup = null;
   shown = signature();
-  document.getElementById("steps").replaceChildren(...Object.keys(views).map((step) =>
+  document.getElementById("steps").replaceChildren(...Object.keys(labels).map((step) =>
     h("button", { className: step === state.step ? "on" : "", disabled: !unlocked(step), onclick: () => go(step) }, labels[step])));
   const view = document.getElementById("view");
   view.replaceChildren();
+  const project = state.project;
+  if (project?.ready && !project.has_source && !project.job.busy && !["source", "library"].includes(state.step)) {
+    view.append(h("p", { className: "row" }, "The downloaded video for this project was removed.",
+      h("button", { onclick: async () => update(await projectApi("/retry", {})) }, "Download again")));
+  }
   cleanup = views[state.step](view, { go, update, open, render });
   jobBar();
   poll();
@@ -51,6 +57,7 @@ export async function go(step) {
   await flush();
   if (state.project) state.project = await projectApi("");
   if (step === "source") state.home = await api("home");
+  if (step === "library") state.library = await api("library");
   state.step = step;
   render();
 }
@@ -87,6 +94,7 @@ function poll() {
 }
 
 document.getElementById("home").onclick = () => go("source");
+document.getElementById("open-library").onclick = () => go("library");
 document.getElementById("open-settings").onclick = () => openSettings(render);
 document.querySelector("#job button").onclick = async () => update(await projectApi("/retry", {}));
 window.addEventListener("unhandledrejection", (event) => toast(event.reason.message));

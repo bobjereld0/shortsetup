@@ -1,5 +1,7 @@
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from . import captions, media, picker, render, store, youtube
@@ -38,11 +40,13 @@ def prepare(project_id, report):
     folder = store.project_dir(project_id)
     project = store.load_project(project_id)
     video = folder / "source.mp4"
-    if not project["duration"]:
+    if not video.exists():
+        first_time = not project["duration"]
         video, title = media.fetch(project["source"], folder, report)
         info = media.probe(video)
         store.update_project(project_id, lambda p: p.update(
-            title=title, duration=info["duration"], width=info["width"], height=info["height"]))
+            title=title if first_time else p["title"],
+            duration=info["duration"], width=info["width"], height=info["height"]))
     if not (folder / "transcript.json").exists():
         segments = transcribe(video, store.settings()["whisper_model"], report)
         if not segments:
@@ -60,6 +64,21 @@ def words_for(project, clip):
     return captions.words_between(transcript(project), clip["start"], clip["end"])
 
 
+def retime(project, clip, start, end):
+    if clip["words"] is not None:
+        old_start, old_end = clip["start"], clip["end"]
+        edited = [{**w, "start": w["start"] + old_start, "end": w["end"] + old_start} for w in clip["words"]]
+        fresh = [{**w, "start": w["start"] + start, "end": w["end"] + start}
+                 for w in captions.words_between(transcript(project), start, end)]
+        added = [w for w in fresh if not old_start <= (w["start"] + w["end"]) / 2 <= old_end]
+        kept = [w for w in edited if start <= (w["start"] + w["end"]) / 2 <= end]
+        clip["words"] = [
+            {"start": round(max(0, w["start"] - start), 3), "end": round(min(end, w["end"]) - start, 3), "text": w["text"]}
+            for w in sorted(kept + added, key=lambda w: w["start"])
+        ]
+    clip.update(start=start, end=end)
+
+
 def output_folder(project):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", project["title"]).strip(" .")[:60] or "video"
     return documents_output() / f"{name} {project['id'][:4]}"
@@ -72,6 +91,8 @@ def clip_filename(index, clip):
 
 def export(project_id, report):
     project = store.load_project(project_id)
+    if not (store.project_dir(project_id) / "source.mp4").exists():
+        raise RuntimeError("The downloaded video was deleted. Download it again first")
     clips = [c for c in project["clips"] if c["status"] == "kept"]
     folder = output_folder(project)
     for index, clip in enumerate(clips, 1):
@@ -116,4 +137,6 @@ def reveal(project):
     folder.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         os.startfile(folder)
+    elif shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", str(folder)])
     return str(folder)

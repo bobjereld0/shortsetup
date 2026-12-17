@@ -10,11 +10,23 @@ irm "https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install.ps1" 
 
 Then double-click **Shorts Studio.bat** in Documents. Run the install command again to update.
 
+## Install (Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install.sh | bash
+```
+
+## Install (Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install.sh | bash
+```
+
 ## Steps
 
 1. Paste a link or file path and choose how many clips.
 2. Keep or skip each clip. Skipped clips are replaced.
-3. Place the crop boxes: fill screen, two part, or full screen. Save the setup as a preset.
+3. Trim clips and place the crop boxes: fill screen, two part, or full screen. Save the setup as a preset.
 4. Adjust captions.
 5. Export, edit the titles and descriptions, then publish or schedule to YouTube.
 
@@ -24,4 +36,8 @@ Transcription and video processing run locally. Transcript text is sent to Gemin
 
 Keys, sign-in tokens and projects are stored unencrypted in `%LOCALAPPDATA%\ShortsStudio\data`. Delete that folder on a shared computer.
 
-Exports are saved in `Documents\Shorts`.
+Exports are saved in `Documents\Shorts`. On Linux, data is in `~/.local/share/ShortsStudio/data` and exports are in `~/Documents/Shorts`.
+
+Use **Storage** in the app to move files to Trash or delete them. On Linux, data is in `~/.local/share/ShortsStudio/data` and exports are in `~/Documents/Shorts`.
+
+Use **Storage** in the app to move files to Trash or delete them.

@@ -1,0 +1,114 @@
+import ctypes
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from . import jobs, pipeline, store
+
+EXPORT_NAME = re.compile(r"\d{2} .*\.mp4")
+
+
+def source_files(project_id):
+    folder = store.project_dir(project_id)
+    return [f for pattern in ("source.mp4", "download.*") for f in folder.glob(pattern)]
+
+
+def export_files(project):
+    folder = pipeline.output_folder(project)
+    if not folder.is_dir():
+        return []
+    return [f for f in folder.iterdir() if f.is_file() and EXPORT_NAME.fullmatch(f.name)]
+
+
+def size(files):
+    return sum(f.stat().st_size for f in files if f.exists())
+
+
+def overview():
+    items = []
+    for path in sorted(store.PROJECTS.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        project = store.load_project(path.parent.name)
+        items.append({
+            "id": project["id"],
+            "title": project["title"],
+            "source_bytes": size(source_files(project["id"])),
+            "export_bytes": size(export_files(project)),
+            "published": sum(1 for c in project["clips"] if c.get("url")),
+            "busy": jobs.status(project["id"])["busy"],
+        })
+    return items
+
+
+def _windows_trash(path):
+    from ctypes import wintypes
+
+    class Operation(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", ctypes.c_void_p),
+            ("pTo", ctypes.c_void_p), ("fFlags", wintypes.WORD), ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    source = ctypes.create_unicode_buffer(str(path.resolve()) + "\0")
+    operation = Operation(
+        wFunc=3, pFrom=ctypes.cast(source, ctypes.c_void_p), fFlags=0x40 | 0x10 | 0x4 | 0x400 | 0x4000)
+    if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation)) or operation.fAnyOperationsAborted:
+        raise RuntimeError(f"Could not move {path.name} to the Recycle Bin")
+
+
+def _linux_trash(path):
+    if shutil.which("gio") and subprocess.run(["gio", "trash", "--", str(path)], capture_output=True).returncode == 0:
+        return
+    trash = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "Trash"
+    (trash / "files").mkdir(parents=True, exist_ok=True)
+    (trash / "info").mkdir(parents=True, exist_ok=True)
+    name, number = path.name, 1
+    while (trash / "files" / name).exists() or (trash / "info" / f"{name}.trashinfo").exists():
+        number += 1
+        name = f"{path.stem} {number}{path.suffix}"
+    info = trash / "info" / f"{name}.trashinfo"
+    info.write_text(
+        f"[Trash Info]\nPath={quote(str(path.resolve()))}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n",
+        encoding="utf-8")
+    shutil.move(str(path), str(trash / "files" / name))
+
+
+def _discard(path, forever):
+    if not path.exists():
+        return
+    if not forever:
+        (_windows_trash if os.name == "nt" else _linux_trash)(path)
+    elif path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def remove(project_id, what, forever):
+    if what not in ("source", "exports", "project"):
+        raise ValueError("Choose what to remove")
+    if jobs.status(project_id)["busy"]:
+        raise ValueError("Wait for the current task on this video to finish")
+    project = store.load_project(project_id)
+    if what in ("source", "project"):
+        for file in source_files(project_id):
+            _discard(file, forever)
+    if what in ("exports", "project"):
+        for file in export_files(project):
+            _discard(file, forever)
+        folder = pipeline.output_folder(project)
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+
+        def forget(current):
+            for clip in current["clips"]:
+                clip.pop("file", None)
+
+        store.update_project(project_id, forget)
+    if what == "project":
+        _discard(store.project_dir(project_id), forever)
+    return overview()
