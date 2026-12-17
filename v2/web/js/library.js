@@ -20,6 +20,26 @@ export function libraryView(root, { open, render }) {
     render();
   };
 
+  const show = (item, name) => h("button", { onclick: () => api(`library/${item.id}/show`, { name }) }, "Show in folder");
+  const file = (item, name) => `/files/${item.id}/${encodeURIComponent(name)}`;
+  const player = (src, poster) => {
+    const video = h("video", { src, controls: true, preload: poster ? "none" : "metadata", playsInline: true });
+    if (poster) video.poster = poster;
+    video.onplay = () => root.querySelectorAll("video").forEach((other) => other !== video && other.pause());
+    return video;
+  };
+
+  const source = (item) => item.source_bytes ? h("div", { className: "source" },
+    player(`/media/${item.id}#t=1`),
+    h("div", {}, h("strong", {}, "Downloaded video"), h("div", { className: "dim" }, readable(item.source_bytes)), show(item, null))) : null;
+
+  const shorts = (item) => item.shorts.length ? h("div", { className: "shorts" }, item.shorts.map((short) => h("figure", {},
+    player(file(item, short.name) + (short.image ? "" : "#t=0.5"), short.image && file(item, short.image)),
+    h("figcaption", {},
+      h("div", { className: "name", title: short.name }, short.name.replace(/\.mp4$/, "")),
+      h("div", { className: "dim" }, readable(short.bytes)),
+      show(item, short.name))))) : h("p", { className: "dim" }, "No exported shorts.");
+
   const line = (item, what, label, bytes) => h("div", { className: "row" },
     h("span", {}, bytes === null ? label : `${label}: ${readable(bytes)}`),
     h("button", { disabled: item.busy || bytes === 0, onclick: () => remove(item, what, false, label.toLowerCase()) }, "Move to Trash"),
@@ -30,9 +50,12 @@ export function libraryView(root, { open, render }) {
     h("p", { className: "dim" }, "Removing files here does not touch videos already on YouTube, or your own original files. Trash still uses disk space until you empty it."),
     items.length ? h("div", { className: "items" }, items.map((item) => h("article", { className: "card" }, h("div", { className: "body" },
       h("div", { className: "row spread" },
-        h("strong", {}, item.title),
+        h("h3", {}, item.title),
         h("button", { onclick: () => open(item.id) }, "Open")),
-      h("div", { className: "dim" }, item.published ? `${item.published} published` : "Nothing published yet"),
+      h("div", { className: "dim" }, `${item.origin} \u00b7 ${item.published ? `${item.published} published` : "Nothing published yet"}`),
+      source(item),
+      shorts(item),
+      h("h2", {}, "Free up space"),
       line(item, "source", "Downloaded video", item.source_bytes),
       line(item, "exports", "Exported shorts", item.export_bytes),
       line(item, "project", "Everything, including the project", null))))) : h("p", {}, "Nothing saved yet."));

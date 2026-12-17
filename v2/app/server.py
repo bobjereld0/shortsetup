@@ -2,7 +2,7 @@ import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import jobs, library, pipeline, sfx, store, updater, youtube
 from .paths import WEB
@@ -187,6 +187,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not image or not Path(image["file"]).is_file():
                     return self.reply(404, {"error": "Not found"})
                 return self.send_file(Path(image["file"]))
+            if parts[0] == "files" and len(parts) == 3:
+                path = library.locate(parts[1], unquote(parts[2]))
+                return self.send_file(path) if path else self.reply(404, {"error": "Not found"})
             if url.path == "/api/library":
                 return self.reply(200, library.overview())
             if parts[:2] == ["api", "projects"] and len(parts) == 3:
@@ -243,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"job": jobs.status("sfx")}
         if parts == ["api", "projects"]:
             return create(body)
+        if len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] == "show":
+            return library.show(parts[2], body.get("name"))
         if len(parts) == 3 and parts[:2] == ["api", "library"]:
             return library.remove(parts[2], body.get("what"), body.get("forever") is True)
         if len(parts) == 4 and parts[:2] == ["api", "projects"]:

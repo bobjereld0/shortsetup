@@ -28,6 +28,44 @@ def size(files):
     return sum(f.stat().st_size for f in files if f.exists())
 
 
+def shorts(project):
+    files = export_files(project)
+    images = {f.stem: f for f in files if f.suffix == ".jpg"}
+    return [
+        {"name": f.name, "bytes": size([f]), "image": images[f.stem].name if f.stem in images else None}
+        for f in sorted(files) if f.suffix == ".mp4"
+    ]
+
+
+def locate(project_id, name):
+    if name is None:
+        path = store.project_dir(project_id) / "source.mp4"
+        return path if path.is_file() else None
+    return next((f for f in export_files(store.load_project(project_id)) if f.name == name), None)
+
+
+def show(project_id, name):
+    path = locate(project_id, name)
+    if path is None:
+        raise ValueError("That file is no longer there")
+    path = path.resolve()
+    if os.name == "nt":
+        subprocess.Popen(f'explorer /select,"{path}"')
+        return {}
+    if shutil.which("dbus-send"):
+        result = subprocess.run(
+            ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.FileManager1",
+             "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+             f"array:string:{path.as_uri().replace(',', '%2C')}", "string:"],
+            capture_output=True)
+        if result.returncode == 0:
+            return {}
+    if not shutil.which("xdg-open"):
+        raise RuntimeError(f"The file is at {path}")
+    subprocess.Popen(["xdg-open", str(path.parent)])
+    return {}
+
+
 def overview():
     items = []
     for path in sorted(store.PROJECTS.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -35,6 +73,8 @@ def overview():
         items.append({
             "id": project["id"],
             "title": project["title"],
+            "origin": project["source"],
+            "shorts": shorts(project),
             "source_bytes": size(source_files(project["id"])),
             "export_bytes": size(export_files(project)),
             "published": sum(1 for c in project["clips"] if c.get("url")),
