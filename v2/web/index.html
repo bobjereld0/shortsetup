@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Studio</title>
-<link rel="icon" href="data:,">
+<link rel="icon" id="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -15,6 +15,7 @@
   <button id="open-library">Storage</button>
   <button id="open-settings">Settings</button>
 </header>
+<div id="alert" hidden><span></span><button>Open settings</button></div>
 <div id="job" hidden><span></span><progress max="1"></progress><button hidden>Retry</button></div>
 <main id="view"></main>
 <dialog id="settings"></dialog>

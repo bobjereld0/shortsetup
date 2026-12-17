@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join Shorts Studio</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="login">
+  <h1>Join Shorts Studio</h1>
+  <p class="dim">You are using someone else's computer over wifi. Your videos, keys and YouTube channels stay separate from everyone else's.</p>
+  <form class="form" id="form">
+    <label class="field"><span>Wifi password (ask the person running the app)</span><input id="wifi" type="password" autocomplete="off" required></label>
+    <label class="field"><span>Your name</span><input id="name" autocomplete="username" maxlength="24" required></label>
+    <label class="field"><span>Your own password</span><input id="password" type="password" autocomplete="current-password" minlength="6" required></label>
+    <label class="check"><input id="create" type="checkbox"> I'm new here, create my space</label>
+    <p class="danger" id="error" hidden></p>
+    <button class="primary" id="go">Join</button>
+  </form>
+</main>
+<script type="module" src="/js/login.js"></script>
+</body>
+</html>

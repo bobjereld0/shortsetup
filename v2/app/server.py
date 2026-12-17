@@ -1,27 +1,51 @@
+import html
 import json
+import os
 import re
+import ssl
 import subprocess
+import sys
+import threading
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import jobs, library, pipeline, sfx, store, updater, voice, youtube
+from . import ai, jobs, lan, library, notify, paths, pipeline, profiles, resources, sfx, store, updater, voice, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
+LOCAL_PORT = 8756
+LAN_PORT = int(os.getenv("SHORTS_LAN_PORT", "8757"))
+COOKIE = "ss_session"
+PUBLIC = {"/login.html", "/js/login.js", "/style.css", "/favicon.svg"}
+_lan_server = None
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".mp4": "video/mp4",
          ".jpg": "image/jpeg", ".wav": "audio/wav"}
 
 
+def lan_view():
+    config = store.settings(paths.OWNER)["lan"]
+    return {"enabled": config["enabled"], "has_password": bool(config["hash"]), "running": _lan_server is not None,
+            "urls": [f"https://{ip}:{LAN_PORT}" for ip in lan.addresses()], "people": profiles.names()}
+
+
 def public_settings():
     config = store.settings()
+    owner = paths.user() == paths.OWNER
     return {
-        "has_key": bool(config["gemini_key"]),
-        "gemini_model": config["gemini_model"],
+        "user": {"name": profiles.name_of(paths.user()), "owner": owner},
+        "keys": ai.status(),
+        "providers": ai.PROVIDERS,
+        "has_keys": ai.has_keys(),
+        "share_keys": config["share_keys"] if owner else None,
         "whisper_model": config["whisper_model"],
-        "has_client": bool(config["youtube_client"]),
-        "channel": config["youtube_channel"] if config["youtube_token"] else "",
+        "has_client": bool(youtube.client()),
+        "client_bundled": youtube.bundled() is not None and not config["youtube_client"],
+        "accounts": youtube.accounts(),
+        "limits": {**resources.info(), "percent": config["cpu_percent"]} if owner else None,
+        "lan": lan_view() if owner else None,
     }
 
 
@@ -35,6 +59,9 @@ def project_view(project_id):
     return {**project, "has_source": has_source, "job": jobs.status(project_id)}
 
 
+READY = ("input", "Your clips are ready", "review them and keep the ones you like")
+
+
 def clamp(value, low, high):
     return max(low, min(high, int(value)))
 
@@ -43,12 +70,14 @@ def create(body):
     source = str(body["source"]).strip()
     if not source:
         raise ValueError("Paste a video link first")
-    if not store.settings()["gemini_key"]:
-        raise ValueError("Add your Gemini API key in Settings first")
+    if paths.user() != paths.OWNER and urlsplit(source).scheme not in ("http", "https"):
+        raise ValueError("Paste a video link. File paths only work on the host computer")
+    if not ai.has_keys():
+        raise ValueError("Add an API key in Settings first")
     minimum = clamp(body.get("min", 20), 5, 170)
     maximum = clamp(body.get("max", 60), minimum + 5, 180)
     project = store.new_project(source, clamp(body.get("wanted", 3), 1, 30), minimum, maximum)
-    jobs.start(project["id"], lambda report: pipeline.prepare(project["id"], report))
+    jobs.start(project["id"], lambda report: pipeline.prepare(project["id"], report), heavy=True, finished=READY)
     return project_view(project["id"])
 
 
@@ -93,10 +122,13 @@ def project_action(project_id, action, body):
     elif action == "retry":
         ready = store.load_project(project_id)["ready"]
         has_source = (store.project_dir(project_id) / "source.mp4").exists()
-        work = pipeline.top_up if ready and has_source else pipeline.prepare
-        jobs.start(project_id, lambda report: work(project_id, report))
+        if ready and has_source:
+            jobs.start(project_id, lambda report: pipeline.top_up(project_id, report))
+        else:
+            jobs.start(project_id, lambda report: pipeline.prepare(project_id, report), heavy=True, finished=READY)
     elif action == "export":
-        jobs.start(project_id, lambda report: pipeline.export_all(project_id, report))
+        jobs.start(project_id, lambda report: pipeline.export_all(project_id, report), heavy=True,
+                   finished=("input", "Your clips are exported", "check the thumbnails and posts, then publish"))
     elif action == "thumbnail":
         if jobs.status(project_id)["busy"]:
             raise ValueError("Wait for the current task to finish")
@@ -104,8 +136,11 @@ def project_action(project_id, action, body):
     elif action == "publish":
         if body.get("privacy") not in ("private", "unlisted", "public"):
             raise ValueError("Choose who can see the videos")
-        jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report))
+        jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report),
+                   finished=("done", "Published to YouTube", "all selected clips are uploaded"))
     elif action == "reveal":
+        if paths.user() != paths.OWNER:
+            raise PermissionError("Only the host computer can open its folders")
         return {"folder": pipeline.reveal(store.load_project(project_id))}
     else:
         raise ValueError("Unknown action")
@@ -114,20 +149,63 @@ def project_action(project_id, action, body):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 120
 
     def log_message(self, *args):
         pass
 
-    def local_host(self):
-        port = self.server.server_address[1]
-        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+    def secure(self):
+        return getattr(self.server, "secure", False)
 
-    def reply(self, status, body, kind="application/json"):
+    def host_ok(self):
+        header = self.headers.get("Host", "")
+        port = self.server.server_address[1]
+        if self.secure():
+            return lan.host_allowed(header, port)
+        return header in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def session_token(self):
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+        except Exception:
+            return ""
+        return morsel.value if morsel else ""
+
+    def identify(self, path):
+        """Chooses whose data this request may touch. Returns False when it has already been answered."""
+        if not self.secure():
+            paths.use(paths.OWNER)
+            return True
+        user = lan.user_for(self.session_token())
+        if user:
+            paths.use(user)
+            return True
+        paths.use("anonymous")
+        if path in PUBLIC or path == "/api/login":
+            return True
+        if path.startswith("/api/"):
+            self.reply(401, {"error": "Sign in first", "login": True})
+        else:
+            self.send_response(302)
+            self.send_header("Location", "/login.html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        return False
+
+    def owner_only(self):
+        if paths.user() != paths.OWNER:
+            raise PermissionError("Only the host can do this")
+
+    def reply(self, status, body, kind="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -167,18 +245,23 @@ class Handler(BaseHTTPRequestHandler):
             position += len(chunk)
 
     def do_GET(self):
-        if not self.local_host():
+        if not self.host_ok():
             return self.reply(403, {"error": "Forbidden"})
         url = urlsplit(self.path)
+        if not self.identify(url.path):
+            return
         parts = url.path.strip("/").split("/")
         try:
-            if url.path == "/oauth/callback":
+            if url.path == "/oauth/callback" and not self.secure():
                 query = parse_qs(url.query)
-                if "code" not in query:
+                if "code" not in query or "state" not in query:
                     raise ValueError("Sign-in was cancelled")
-                youtube.finish_sign_in(query["state"][0], query["code"][0])
-                page = b"<!doctype html><meta charset=utf-8><p>YouTube connected. You can close this tab."
+                title = youtube.finish_sign_in(query["state"][0], query["code"][0])
+                page = (f"<!doctype html><meta charset=utf-8><title>Connected</title>"
+                        f"<p>YouTube connected to {html.escape(title)}. You can close this tab.").encode()
                 return self.reply(200, page, "text/html; charset=utf-8")
+            if url.path == "/api/pulse":
+                return self.reply(200, self.pulse(parse_qs(url.query)))
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
@@ -216,43 +299,98 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "Not found"})
         except (ConnectionError, TimeoutError):
             pass
+        except PermissionError as error:
+            self.reply(403, {"error": str(error)})
         except (ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as error:
             self.reply(400, {"error": str(error)})
 
+    def pulse(self, query):
+        user = paths.user()
+        after = int(query.get("after", ["-1"])[0])
+        notify.seen(user, query.get("visible") == ["1"])
+        alert = ai.alert()
+        return {"busy": any(jobs.status(pid)["busy"] for pid in store.project_ids()),
+                "latest": notify.latest(user), "events": notify.since(user, after) if after >= 0 else [],
+                "alerts": [alert] if alert else []}
+
     def do_POST(self):
         origin = self.headers.get("Origin")
-        length = int(self.headers.get("Content-Length") or 0)
-        if (not self.local_host() or self.headers.get("Content-Type") != "application/json"
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = MAX_BODY + 1
+        if (not self.host_ok() or self.headers.get("Content-Type") != "application/json"
                 or (origin and urlsplit(origin).netloc != self.headers.get("Host")) or length > MAX_BODY):
             self.close_connection = True
             return self.reply(403, {"error": "Forbidden"})
-        parts = urlsplit(self.path).path.strip("/").split("/")
+        path = urlsplit(self.path).path
+        if not self.identify(path):
+            return
+        parts = path.strip("/").split("/")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
+            if path == "/api/login":
+                return self.login(body)
+            if path == "/api/logout":
+                lan.logout(self.session_token())
+                return self.reply(200, {}, headers={"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"})
             self.reply(200, self.route(parts, body))
         except StopIteration:
             self.reply(400, {"error": "That clip no longer exists"})
+        except PermissionError as error:
+            self.reply(403, {"error": str(error)})
         except (ValueError, KeyError, TypeError, RuntimeError, OSError) as error:
             self.reply(400, {"error": str(error)})
 
+    def login(self, body):
+        if not self.secure():
+            raise ValueError("Signing in is only needed on other devices")
+        token = lan.login(self.client_address[0], str(body.get("wifi_password", "")), str(body.get("name", "")),
+                          str(body.get("password", "")), body.get("create") is True)
+        cookie = f"{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={lan.SESSION_SECONDS}"
+        self.reply(200, {"ok": True}, headers={"Set-Cookie": cookie})
+
     def route(self, parts, body):
+        owner = paths.user() == paths.OWNER
         if parts == ["api", "settings"]:
-            changes = {k: str(body[k]).strip() for k in ("gemini_key", "gemini_model", "whisper_model") if body.get(k)}
-            if changes.get("whisper_model") not in (None, "base", "small", "medium"):
-                raise ValueError("Unknown speech model")
+            changes = {}
+            if body.get("whisper_model"):
+                self.owner_only()
+                if body["whisper_model"] not in ("base", "small", "medium"):
+                    raise ValueError("Unknown speech model")
+                changes["whisper_model"] = body["whisper_model"]
+            if body.get("cpu_percent") is not None:
+                self.owner_only()
+                changes["cpu_percent"] = clamp(body["cpu_percent"], 30, 100)
             store.save_settings(changes)
+            if "cpu_percent" in changes:
+                resources.apply(changes["cpu_percent"])
             if body.get("client_file"):
                 youtube.set_client(body["client_file"])
             return public_settings()
+        if parts == ["api", "keys"]:
+            ai.manage(body, owner)
+            return public_settings()
         if parts == ["api", "youtube", "connect"]:
-            port = self.server.server_address[1]
-            return {"url": youtube.sign_in_url(f"http://127.0.0.1:{port}/oauth/callback")}
+            return {"url": youtube.sign_in_url(f"http://127.0.0.1:{LOCAL_PORT}/oauth/callback"), "paste": self.secure()}
+        if parts == ["api", "youtube", "finish"]:
+            title = youtube.finish_from_address(str(body.get("address", "")))
+            return {**public_settings(), "connected": title}
+        if parts == ["api", "youtube", "remove"]:
+            youtube.remove_account(str(body.get("id", "")))
+            return public_settings()
+        if parts == ["api", "lan"]:
+            self.owner_only()
+            lan.configure(body.get("enabled") is True, body.get("password"))
+            start_lan() if lan.enabled() else stop_lan()
+            return public_settings()
         if parts == ["api", "presets"]:
             name = str(body["name"]).strip()[:40]
             if not name:
                 raise ValueError("Name the preset")
             return store.save_preset(name, body.get("style"))
         if parts == ["api", "update"]:
+            self.owner_only()
             return updater.apply()
         if parts == ["api", "sfx"]:
             if not jobs.status("sfx")["busy"]:
@@ -261,6 +399,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "projects"]:
             return create(body)
         if len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] == "show":
+            self.owner_only()
             return library.show(parts[2], body.get("name"))
         if len(parts) == 3 and parts[:2] == ["api", "library"]:
             return library.remove(parts[2], body.get("what"), body.get("forever") is True)
@@ -271,5 +410,36 @@ class Handler(BaseHTTPRequestHandler):
         raise ValueError("Unknown request")
 
 
+class LanServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # Browsers that do not trust the self-made certificate hang up during the handshake. That is expected.
+        if not isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
+
+def start_lan():
+    global _lan_server
+    if _lan_server or not lan.enabled():
+        return
+    try:
+        context = lan.tls_context()
+        server = LanServer(("0.0.0.0", LAN_PORT), Handler)
+        server.secure = True
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    except (OSError, ImportError) as error:
+        raise ValueError(f"Could not open the wifi connection: {error}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _lan_server = server
+
+
+def stop_lan():
+    global _lan_server
+    server, _lan_server = _lan_server, None
+    if server:
+        threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
+
+
 def serve(port):
+    global LOCAL_PORT
+    LOCAL_PORT = port
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)

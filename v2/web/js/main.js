@@ -7,6 +7,7 @@ import { publishView } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { libraryView } from "./library.js";
 import { installUpdate } from "./update.js";
+import { startStatus } from "./status.js";
 
 const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
 const labels = { source: "Video", clips: "Clips", framing: "Framing", captions: "Captions", sound: "Sound", publish: "Publish" };
@@ -107,6 +108,7 @@ window.addEventListener("unhandledrejection", (event) => toast(event.reason.mess
 state.home = await api("home");
 render();
 const updateButton = document.getElementById("update");
-api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
+if (state.home.settings.user.owner) api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
 updateButton.onclick = () => installUpdate(updateButton);
-if (!state.home.settings.has_key) openSettings(render);
+startStatus(() => openSettings(render));
+if (!state.home.settings.has_keys) openSettings(render);

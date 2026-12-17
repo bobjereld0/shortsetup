@@ -1,7 +1,7 @@
 import { state, h, field, api, projectApi, keptClips, saveLater, flush } from "./core.js";
 import { icon } from "./icons.js";
 
-const options = { privacy: "private", forKids: false, later: false, start: "", every: 24, skip: new Set() };
+const options = { privacy: "private", forKids: false, later: false, start: "", every: 24, skip: new Set(), account: "" };
 
 const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
@@ -50,13 +50,23 @@ function postCard(clip, index, update) {
 export function publishView(root, { update, go }) {
   const clips = keptClips();
   const busy = state.project.job.busy;
-  const channel = state.home.settings.channel;
+  const accounts = state.home.settings.accounts.filter((a) => !a.expired);
+  if (!accounts.some((a) => a.id === options.account)) options.account = accounts.length === 1 ? accounts[0].id : "";
+  const channel = accounts.find((a) => a.id === options.account)?.title;
   const act = async (name, body = {}) => {
     await flush();
     update(await projectApi(`/${name}`, body));
   };
   const exportAll = () => act("export");
 
+  const account = h("select", {}, [h("option", { value: "" }, "Choose a channel..."), ...accounts.map((a) => h("option", { value: a.id }, a.title))]);
+  account.value = options.account;
+  account.onchange = () => {
+    options.account = account.value;
+    page.replaceChildren();
+    root.replaceChildren();
+    publishView(root, { update, go });
+  };
   const privacy = h("select", {}, ["private", "unlisted", "public"].map((v) => h("option", { value: v }, v[0].toUpperCase() + v.slice(1))));
   privacy.value = options.privacy;
   const start = h("input", { type: "datetime-local", value: options.start || localNow(), disabled: !options.later });
@@ -82,7 +92,7 @@ export function publishView(root, { update, go }) {
     let summary = options.privacy;
     if (when) summary = when <= Date.now() ? "PUBLIC right now (the scheduled time has passed)" : `scheduled to go public from ${new Date(when).toLocaleString()}`;
     if (!confirm(`Upload ${targets.length} video(s) to ${channel} as ${summary}?`)) return;
-    await act("publish", { clips: targets.map((c) => c.id), privacy: options.privacy, schedule, for_kids: options.forKids });
+    await act("publish", { clips: targets.map((c) => c.id), privacy: options.privacy, schedule, for_kids: options.forKids, account: options.account });
   };
 
   const ready = clips.every((c) => c.file && c.post);
@@ -93,19 +103,20 @@ export function publishView(root, { update, go }) {
     h("div", { className: "row spread" },
       h("h1", {}, "Export and publish"),
       h("div", { className: "row" },
-        h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder"),
+        state.home.settings.user.owner ? h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder") : null,
         h("button", { onclick: () => go("library") }, "Manage storage"),
         h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export all"))),
     h("div", { className: "cards" }, clips.map((clip, index) => postCard(clip, index, update))),
     h("section", { className: "youtube" },
       h("h2", {}, "YouTube"),
-      channel ? [
+      accounts.length ? [
+        field("Channel", account),
         h("div", { className: "row" },
           field("Who can see it", privacy),
           field("Date and time", start),
           field("Hours between", every)),
         h("label", { className: "check" }, later, "Schedule for this time (goes public then)"),
         h("label", { className: "check" }, kids, "These videos are made for kids"),
-        h("button", { className: "primary", disabled: busy || !ready, onclick: publish }, `Publish to ${channel}`),
-      ] : h("p", { className: "dim" }, "Connect your channel in Settings to publish from here.")));
+        h("button", { className: "primary", disabled: busy || !ready || !channel, onclick: publish }, channel ? `Publish to ${channel}` : "Choose a channel first"),
+      ] : h("p", { className: "dim" }, "Connect a channel in Settings to publish from here.")));
 }

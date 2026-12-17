@@ -2,7 +2,7 @@ import gc
 import subprocess
 from pathlib import Path
 
-from . import store
+from . import resources, store
 from .paths import MODELS
 
 RATE = 16000
@@ -55,7 +55,8 @@ def _run(path, model_name, device, compute, duration, report):
     saved = store.read_json(partial, {})
     done = saved.get("done", 0) if saved.get("chunk") == CHUNK else 0
     result = saved.get("segments", []) if done else []
-    model = WhisperModel(model_name, device=device, compute_type=compute, download_root=str(MODELS))
+    model = WhisperModel(model_name, device=device, compute_type=compute, download_root=str(MODELS),
+                         cpu_threads=resources.threads() if device == "cpu" else 0)
     total = max(duration, 1)
     for index, samples, last in _windows(path, done):
         offset = index * CHUNK

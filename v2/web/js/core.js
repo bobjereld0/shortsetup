@@ -14,9 +14,10 @@ export function h(tag, props = {}, ...children) {
 export const field = (label, control) => h("label", { className: "field" }, h("span", {}, label), control);
 
 let toastTimer;
-export function toast(message) {
+export function toast(message, kind = "error") {
   const element = document.getElementById("toast");
   element.textContent = message;
+  element.dataset.kind = kind;
   element.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (element.hidden = true), 7000);
@@ -26,6 +27,7 @@ export async function api(path, body) {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(`/api/${path}`, options);
   const data = await response.json();
+  if (response.status === 401 && data.login) location.href = "/login.html";
   if (!response.ok) {
     toast(data.error);
     throw new Error(data.error);

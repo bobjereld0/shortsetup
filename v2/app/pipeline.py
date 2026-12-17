@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import captions, cuts, media, picker, render, sfx, store, thumbnail, youtube
+from . import captions, cuts, media, paths, picker, profiles, render, sfx, store, thumbnail, youtube
 from .paths import documents_output
 from .transcribe import transcribe
 
@@ -90,7 +90,10 @@ def retime(project, clip, start, end):
 
 def output_folder(project):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", project["title"]).strip(" .")[:60] or "video"
-    return documents_output() / f"{name} {project['id'][:4]}"
+    base = documents_output()
+    if paths.user() != paths.OWNER:
+        base = base / "Guests" / profiles.name_of(paths.user())
+    return base / f"{name} {project['id'][:4]}"
 
 
 def clip_filename(index, clip):
@@ -179,12 +182,13 @@ def publish(project_id, options, report):
         label = f"Uploading {index + 1} of {len(clips)}"
         url = youtube.upload(
             Path(clip["file"]), clip["post"], options["privacy"], options["schedule"].get(clip["id"]),
-            options["for_kids"], lambda value: report(label, value))
+            options["for_kids"], lambda value: report(label, value), options.get("account"))
         _set_clip(project_id, clip["id"], url=url, thumb_note="")
         image = Path((clip.get("thumb") or {}).get("file", ""))
         if image.is_file():
             try:
-                youtube.set_thumbnail(url.rsplit("/", 1)[1], image, lambda: report("Waiting for YouTube to process"))
+                youtube.set_thumbnail(url.rsplit("/", 1)[1], image, lambda: report("Waiting for YouTube to process"),
+                                      options.get("account"))
             except Exception as error:
                 _set_clip(project_id, clip["id"], thumb_note=f"Thumbnail not set: {str(error)[:200]}")
 

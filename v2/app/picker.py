@@ -1,7 +1,7 @@
 import json
 import uuid
 
-from .gemini import ask
+from .ai import ask
 
 CHUNK_SECONDS = 1500
 

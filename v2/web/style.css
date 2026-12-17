@@ -203,3 +203,23 @@ dialog ol { margin: 0; padding-left: 18px; color: var(--dim); display: grid; gap
   button, dialog, #toast { transition-property: background-color, border-color, color, opacity; }
   button:active:not(:disabled) { transform: none; }
 }
+
+#alert { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 8px 20px; background: #ec716322; border-bottom: 1px solid var(--bad); }
+#toast[data-kind=ok] { border-color: var(--good); }
+
+.keys { display: grid; gap: 6px; justify-self: stretch; }
+.key { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); }
+.key > div { flex: 1; min-width: 0; display: grid; }
+.key small { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key button { min-height: 28px; padding: 2px 8px; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.badge.ok { color: var(--good); border-color: var(--good); }
+.badge.limited { color: var(--accent); border-color: var(--accent); }
+.badge.invalid { color: var(--bad); border-color: var(--bad); }
+.addresses { display: grid; gap: 4px; justify-self: stretch; }
+.addresses .command input { font-size: 13px; }
+.note { font-size: 12px; color: var(--dim); }
+
+.login { max-width: 420px; margin: 8vh auto; padding: 0 20px; display: grid; gap: 16px; }
+.login .form { gap: 12px; }
+.login .form > button { justify-self: stretch; }

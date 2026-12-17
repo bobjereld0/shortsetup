@@ -1,30 +1,73 @@
 import base64
 import hashlib
 import json
+import os
 import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import paths
 from .store import save_settings, settings
 
 SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+BUNDLED = paths.ROOT / "google_client.json"
 _pending = {}
 
 
-def set_client(text):
+class Expired(RuntimeError):
+    pass
+
+
+def _read_client(text):
     data = json.loads(text)
-    client = data.get("installed")
-    if not client or "client_id" not in client or "client_secret" not in client:
+    client = data.get("installed") or data.get("web") or data
+    if "client_id" not in client or "client_secret" not in client:
         raise ValueError("Use the JSON file of an OAuth client of type Desktop app")
-    save_settings({
-        "youtube_client": {"id": client["client_id"], "secret": client["client_secret"]},
-        "youtube_token": None,
-        "youtube_channel": "",
-    })
+    return {"id": client["client_id"], "secret": client["client_secret"]}
+
+
+def bundled():
+    """A Google sign-in client shipped with the app (or set by SHORTS_GOOGLE_CLIENT) makes connecting one click."""
+    try:
+        return _read_client(os.getenv("SHORTS_GOOGLE_CLIENT") or BUNDLED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def client():
+    return settings()["youtube_client"] or bundled()
+
+
+def set_client(text):
+    new = _read_client(text)
+    old = settings()["youtube_client"]
+    save_settings({"youtube_client": new, **({"accounts": []} if old and old["id"] != new["id"] else {})})
+
+
+def accounts():
+    return [{"id": a["id"], "title": a["title"], "expired": bool(a.get("expired"))} for a in settings()["accounts"]]
+
+
+def find_account(account_id=None):
+    items = settings()["accounts"]
+    chosen = next((a for a in items if a["id"] == account_id), None) if account_id else \
+        next((a for a in items if not a.get("expired")), None)
+    if not chosen:
+        raise RuntimeError("Connect your YouTube channel in Settings")
+    return chosen
+
+
+def remove_account(account_id):
+    save_settings({"accounts": [a for a in settings()["accounts"] if a["id"] != account_id]})
+
+
+def _save_account(channel_id, title, refresh):
+    items = [a for a in settings()["accounts"] if a["id"] != channel_id]
+    save_settings({"accounts": [*items, {"id": channel_id, "title": title, "token": refresh}]})
 
 
 def _request(request):
@@ -34,44 +77,69 @@ def _request(request):
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
         if "invalid_grant" in detail:
-            save_settings({"youtube_token": None, "youtube_channel": ""})
-            raise RuntimeError("Your YouTube sign-in expired. Connect again in Settings")
+            raise Expired("invalid_grant")
         raise RuntimeError(f"YouTube error {error.code}: {detail[:400]}")
 
 
 def _token(fields):
-    client = settings()["youtube_client"]
-    body = urllib.parse.urlencode({**fields, "client_id": client["id"], "client_secret": client["secret"]})
+    credentials = client()
+    if not credentials:
+        raise ValueError("Google sign-in is not set up. Load your OAuth client file in Settings")
+    body = urllib.parse.urlencode({**fields, "client_id": credentials["id"], "client_secret": credentials["secret"]})
     return _request(urllib.request.Request(TOKEN_URL, data=body.encode()))[1]
 
 
+def _access(account):
+    try:
+        return _token({"grant_type": "refresh_token", "refresh_token": account["token"]})["access_token"]
+    except Expired:
+        items = [{**a, "expired": True} if a["id"] == account["id"] else a for a in settings()["accounts"]]
+        save_settings({"accounts": items})
+        raise RuntimeError(f"Your YouTube sign-in for {account['title']} expired. Connect it again in Settings")
+
+
 def sign_in_url(redirect):
-    client = settings()["youtube_client"]
-    if not client:
-        raise ValueError("Load your OAuth client file first")
+    """Always asks Google which account and which channel to use, so every channel can be added."""
+    credentials = client()
+    if not credentials:
+        raise ValueError("Google sign-in is not set up. Load your OAuth client file in Settings")
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    _pending[state] = (verifier, redirect)
+    _pending[state] = (verifier, redirect, paths.user(), time.time())
     return AUTH_URL + "?" + urllib.parse.urlencode({
-        "client_id": client["id"], "redirect_uri": redirect, "response_type": "code", "scope": SCOPES,
-        "access_type": "offline", "prompt": "consent", "state": state,
+        "client_id": credentials["id"], "redirect_uri": redirect, "response_type": "code", "scope": SCOPES,
+        "access_type": "offline", "prompt": "select_account consent", "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256",
     })
 
 
 def finish_sign_in(state, code):
-    if state not in _pending:
-        raise ValueError("This sign-in link is no longer valid")
-    verifier, redirect = _pending.pop(state)
-    token = _token({"grant_type": "authorization_code", "code": code,
-                    "redirect_uri": redirect, "code_verifier": verifier})
-    save_settings({"youtube_token": token["refresh_token"]})
-    channels = _request(urllib.request.Request(
-        "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
-        headers={"Authorization": f"Bearer {token['access_token']}"},
-    ))[1]
-    items = channels.get("items")
-    save_settings({"youtube_channel": items[0]["snippet"]["title"] if items else "Connected"})
+    pending = _pending.pop(state, None)
+    if not pending or time.time() - pending[3] > 900:
+        raise ValueError("This sign-in link is no longer valid. Press Connect again")
+    verifier, redirect, user, _ = pending
+    with paths.as_user(user):
+        token = _token({"grant_type": "authorization_code", "code": code,
+                        "redirect_uri": redirect, "code_verifier": verifier})
+        if not token.get("refresh_token"):
+            raise ValueError("Google did not allow lasting access. Connect again and accept every permission")
+        channels = _request(urllib.request.Request(
+            "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
+            headers={"Authorization": f"Bearer {token['access_token']}"}))[1].get("items")
+        if not channels:
+            raise ValueError("That Google account has no YouTube channel. Pick the channel or brand account when Google asks")
+        _save_account(channels[0]["id"], channels[0]["snippet"]["title"], token["refresh_token"])
+        return channels[0]["snippet"]["title"]
+
+
+def finish_from_address(address):
+    """For devices that are not the host: the person pastes the address their browser ended up on."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(address.strip()).query)
+    if "code" not in query or "state" not in query:
+        raise ValueError("That address has no sign-in code. Copy the whole address from the browser")
+    if _pending.get(query["state"][0], (0, 0, None))[2] != paths.user():
+        raise ValueError("This sign-in was started by someone else")
+    return finish_sign_in(query["state"][0], query["code"][0])
 
 
 class _Reader:
@@ -85,11 +153,8 @@ class _Reader:
         return data
 
 
-def upload(path, post, privacy, publish_at, for_kids, progress):
-    refresh = settings()["youtube_token"]
-    if not refresh:
-        raise RuntimeError("Connect your YouTube channel in Settings")
-    access = _token({"grant_type": "refresh_token", "refresh_token": refresh})["access_token"]
+def upload(path, post, privacy, publish_at, for_kids, progress, account_id=None):
+    access = _access(find_account(account_id))
     status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": for_kids}
     if publish_at:
         status.update(privacyStatus="private", publishAt=publish_at)
@@ -114,8 +179,8 @@ def upload(path, post, privacy, publish_at, for_kids, progress):
     return f"https://youtube.com/shorts/{video['id']}"
 
 
-def set_thumbnail(video_id, image, waiting):
-    access = _token({"grant_type": "refresh_token", "refresh_token": settings()["youtube_token"]})["access_token"]
+def set_thumbnail(video_id, image, waiting, account_id=None):
+    access = _access(find_account(account_id))
     headers = {"Authorization": f"Bearer {access}"}
     for _ in range(36):
         waiting()

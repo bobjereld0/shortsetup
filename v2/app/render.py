@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import cuts, sfx, voice
+from . import cuts, resources, sfx, voice
 from .captions import ass
 from .media import probe
 
@@ -41,7 +41,8 @@ def filtergraph(style, label="0:v"):
 
 def run(arguments, folder, duration=None, progress=None):
     process = subprocess.Popen(
-        ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1", *arguments],
+        ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+         "-filter_threads", str(resources.threads()), "-filter_complex_threads", str(resources.threads()), *arguments],
         cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding="utf-8", errors="replace",
     )
@@ -107,6 +108,7 @@ def render(source, clip, style, words, target, progress):
             mapped = "mix"
         sound_map = [] if mapped is None else ["-map", mapped if mapped == "0:a" else f"[{mapped}]"]
         run([*inputs, "-filter_complex", ";".join(parts), "-map", "[out]", *sound_map,
+             "-threads", str(resources.threads()),
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(target).resolve())],
             folder, duration, progress)

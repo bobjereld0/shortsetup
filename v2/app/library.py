@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import jobs, pipeline, store
+from . import jobs, paths, pipeline, store
 
 EXPORT_NAME = re.compile(r"\d{2} .*\.(mp4|jpg)")
 
@@ -68,7 +68,7 @@ def show(project_id, name):
 
 def overview():
     items = []
-    for path in sorted(store.PROJECTS.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for path in sorted(paths.projects().glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         project = store.load_project(path.parent.name)
         items.append({
             "id": project["id"],

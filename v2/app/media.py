@@ -3,6 +3,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import resources
+
 
 def probe(path):
     result = subprocess.run(
@@ -57,7 +59,7 @@ def make_playable(source, target, report):
     report("Preparing video for preview")
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-         *video, *audio, "-movflags", "+faststart", str(target)],
+         "-threads", str(resources.threads()), *video, *audio, "-movflags", "+faststart", str(target)],
         check=True,
     )
 

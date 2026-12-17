@@ -9,16 +9,22 @@ RESTART = 42
 
 
 def serve():
-    from app import updater
-    from app.server import serve as create
+    from app import resources, store, updater
+    from app.server import serve as create, start_lan
 
     address = f"http://127.0.0.1:{PORT}"
+    store.seal_all()
+    resources.apply(store.settings()["cpu_percent"])
     try:
         server = create(PORT)
     except OSError:
         webbrowser.open(address)
         return 0
     updater.server = server
+    try:
+        start_lan()
+    except ValueError as error:
+        print(error)
     print(f"Shorts Studio is running at {address}\nClose this window to quit.")
     if not os.getenv("SHORTS_NO_BROWSER"):
         webbrowser.open(address)

@@ -4,17 +4,19 @@ import re
 import threading
 import uuid
 
-from .paths import DATA, PROJECTS
+from . import paths, vault
 
 LOCK = threading.RLock()
 
 DEFAULT_SETTINGS = {
-    "gemini_key": "",
     "gemini_model": "gemini-3.1-flash-lite",
     "whisper_model": "small",
+    "cpu_percent": 80,
+    "lan": {"enabled": False, "hash": ""},
+    "keys": [],
+    "share_keys": True,
     "youtube_client": None,
-    "youtube_token": None,
-    "youtube_channel": "",
+    "accounts": [],
 }
 
 DEFAULT_STYLE = {
@@ -62,17 +64,62 @@ def write_json(path, value):
     os.replace(temporary, path)
 
 
-def settings():
-    return {**DEFAULT_SETTINGS, **read_json(DATA / "settings.json", {})}
+def _secrets(config, change):
+    """Applies change (seal or reveal) to every secret inside a settings dict."""
+    for item in config.get("keys") or []:
+        item["key"] = change(item.get("key", ""))
+    for item in config.get("accounts") or []:
+        item["token"] = change(item.get("token", ""))
+    if config.get("youtube_client"):
+        config["youtube_client"]["secret"] = change(config["youtube_client"].get("secret", ""))
+    return config
 
 
-def save_settings(changes):
+def _migrate(raw):
+    """Moves the single Gemini key and YouTube token of older versions into the new lists."""
+    raw = dict(raw)
+    if raw.get("gemini_key"):
+        raw.setdefault("keys", []).append({
+            "id": uuid.uuid4().hex[:8], "provider": "gemini", "label": "Gemini", "key": raw["gemini_key"],
+            "model": raw.get("gemini_model") or DEFAULT_SETTINGS["gemini_model"], "base_url": ""})
+    if raw.get("youtube_token"):
+        raw.setdefault("accounts", []).append({
+            "id": "legacy", "title": raw.get("youtube_channel") or "YouTube", "token": raw["youtube_token"]})
+    for old in ("gemini_key", "youtube_token", "youtube_channel"):
+        raw.pop(old, None)
+    return raw
+
+
+def _settings_file(user_id=None):
+    return paths.data(user_id) / "settings.json"
+
+
+def settings(user_id=None):
+    raw = read_json(_settings_file(user_id), {})
+    if any(key in raw for key in ("gemini_key", "youtube_token", "youtube_channel")):
+        with LOCK:
+            raw = _migrate(raw)
+            write_json(_settings_file(user_id), _secrets(json.loads(json.dumps({**DEFAULT_SETTINGS, **raw})), vault.seal))
+    merged = json.loads(json.dumps({**DEFAULT_SETTINGS, **raw}))
+    return _secrets(merged, vault.reveal)
+
+
+def save_settings(changes, user_id=None):
     with LOCK:
-        write_json(DATA / "settings.json", {**settings(), **changes})
+        merged = {**settings(user_id), **changes}
+        write_json(_settings_file(user_id), _secrets(json.loads(json.dumps(merged)), vault.seal))
+
+
+def seal_all():
+    """Encrypts anything that an older version saved in plain text."""
+    for folder in [paths.DATA, *sorted((paths.DATA / "users").glob("*"))]:
+        user_id = paths.OWNER if folder == paths.DATA else folder.name
+        if (folder / "settings.json").exists():
+            save_settings({}, user_id)
 
 
 def presets():
-    return {name: complete(style) for name, style in read_json(DATA / "presets.json", {}).items()}
+    return {name: complete(style) for name, style in read_json(paths.data() / "presets.json", {}).items()}
 
 
 def save_preset(name, style):
@@ -82,14 +129,14 @@ def save_preset(name, style):
             items.pop(name, None)
         else:
             items[name] = style
-        write_json(DATA / "presets.json", items)
+        write_json(paths.data() / "presets.json", items)
         return items
 
 
 def project_dir(project_id):
     if not re.fullmatch(r"[0-9a-f]{12}", project_id or ""):
         raise ValueError("Unknown project")
-    return PROJECTS / project_id
+    return paths.projects() / project_id
 
 
 def load_project(project_id):
@@ -132,9 +179,15 @@ def new_project(source, wanted, minimum, maximum):
     return project
 
 
+def project_ids():
+    folder = paths.projects()
+    return [f.parent.name for f in folder.glob("*/project.json")] if folder.exists() else []
+
+
 def list_projects():
-    if not PROJECTS.exists():
+    folder = paths.projects()
+    if not folder.exists():
         return []
-    files = sorted(PROJECTS.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted(folder.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     items = [read_json(f, None) for f in files[:12]]
     return [{"id": p["id"], "title": p["title"]} for p in items if p]
