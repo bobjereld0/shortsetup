@@ -68,7 +68,7 @@ export function openSettings(render) {
     h("p", {}, settings.channel ? `Connected to ${settings.channel}` : "Not connected"),
     h("ol", {},
       h("li", {}, h("a", { href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", target: "_blank", rel: "noreferrer" }, "Create a project and enable YouTube Data API v3")),
-      h("li", {}, "Set up the consent screen and publish the app to In production, or sign-in expires weekly"),
+      h("li", {}, "Set up the consent screen and add your email under Audience, Test users. Sign-in lasts 7 days, then connect again"),
       h("li", {}, "Create an OAuth client of type Desktop app and download its JSON file")),
     field(settings.has_client ? "OAuth client file (saved)" : "OAuth client file", file),
     h("button", { onclick: connect }, "Connect YouTube"),
