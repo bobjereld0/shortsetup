@@ -1,0 +1,90 @@
+import { state, h, field, projectApi, keptClips, saveLater, flush } from "./core.js";
+
+const options = { privacy: "private", forKids: false, start: "", every: 24, skip: new Set() };
+
+function postCard(clip, index) {
+  const save = () => saveLater(`post-${clip.id}`, () => projectApi(`/clips/${clip.id}`, { post: clip.post }));
+  const edit = (element, key) => {
+    element.oninput = () => {
+      clip.post[key] = element.value;
+      save();
+    };
+    return element;
+  };
+  const include = h("input", { type: "checkbox", checked: !options.skip.has(clip.id) });
+  include.onchange = () => (include.checked ? options.skip.delete(clip.id) : options.skip.add(clip.id));
+
+  return h("article", { className: "card" }, h("div", { className: "body" },
+    h("strong", {}, `${index + 1}. ${clip.title}`),
+    h("div", { className: "dim" }, clip.file ? clip.file : "Not exported yet"),
+    clip.post ? [
+      field("Title", edit(h("input", { value: clip.post.title, maxLength: 100 }), "title")),
+      field("Description and hashtags", edit(h("textarea", { rows: 5, value: clip.post.description }), "description")),
+    ] : null,
+    clip.url ? h("a", { href: clip.url, target: "_blank", rel: "noreferrer" }, clip.url)
+      : h("label", { className: "row" }, include, "Include when publishing")));
+}
+
+export function publishView(root, { update }) {
+  const clips = keptClips();
+  const busy = state.project.job.busy;
+  const channel = state.home.settings.channel;
+  const act = async (name, body = {}) => {
+    await flush();
+    update(await projectApi(`/${name}`, body));
+  };
+  const waitFor = () => new Promise((resolve, reject) => {
+    const check = () => {
+      if (state.project.job.error) reject(new Error(state.project.job.error));
+      else if (!state.project.job.busy) resolve();
+      else setTimeout(check, 500);
+    };
+    check();
+  });
+  const exportAll = async () => {
+    await act("export");
+    await waitFor();
+    await act("posts");
+  };
+
+  const privacy = h("select", {}, ["private", "unlisted", "public"].map((v) => h("option", { value: v }, v[0].toUpperCase() + v.slice(1))));
+  privacy.value = options.privacy;
+  const start = h("input", { type: "datetime-local", value: options.start });
+  const every = h("input", { type: "number", min: 1, max: 168, value: options.every });
+  const kids = h("input", { type: "checkbox", checked: options.forKids });
+  privacy.onchange = () => (options.privacy = privacy.value);
+  start.onchange = () => (options.start = start.value);
+  every.onchange = () => (options.every = Number(every.value) || 24);
+  kids.onchange = () => (options.forKids = kids.checked);
+
+  const publish = async () => {
+    const targets = clips.filter((c) => !c.url && !options.skip.has(c.id));
+    if (!targets.length) return;
+    const when = options.start ? new Date(options.start).getTime() : null;
+    const schedule = {};
+    if (when) targets.forEach((c, i) => (schedule[c.id] = new Date(when + i * options.every * 3600000).toISOString()));
+    const summary = when ? `scheduled to go public from ${new Date(when).toLocaleString()}` : options.privacy;
+    if (!confirm(`Upload ${targets.length} video(s) to ${channel} as ${summary}?`)) return;
+    await act("publish", { clips: targets.map((c) => c.id), privacy: options.privacy, schedule, for_kids: options.forKids });
+  };
+
+  const ready = clips.every((c) => c.file && c.post);
+
+  root.append(
+    h("div", { className: "row spread" },
+      h("h1", {}, "Export and publish"),
+      h("div", { className: "row" },
+        h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder"),
+        h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export and write posts"))),
+    h("div", { className: "cards" }, clips.map(postCard)),
+    h("div", { className: "narrow" },
+      h("h2", {}, "YouTube"),
+      channel ? [
+        h("div", { className: "row" },
+          field("Who can see it", privacy),
+          field("Or schedule first upload (goes public)", start),
+          field("Hours between", every)),
+        h("label", { className: "row" }, kids, "These videos are made for kids"),
+        h("p", {}, h("button", { className: "primary", disabled: busy || !ready, onclick: publish }, `Publish to ${channel}`)),
+      ] : h("p", { className: "dim" }, "Connect your channel in Settings to publish from here.")));
+}

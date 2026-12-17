@@ -1,0 +1,119 @@
+import os
+import re
+from pathlib import Path
+
+from . import captions, media, picker, render, store, youtube
+from .paths import documents_output
+from .transcribe import transcribe
+
+
+def transcript(project):
+    return store.read_json(store.project_dir(project["id"]) / "transcript.json", [])
+
+
+def active(project):
+    return [c for c in project["clips"] if c["status"] != "rejected"]
+
+
+def fill_slots(project):
+    while len(active(project)) < project["wanted"] and project["pool"]:
+        project["clips"].append(project["pool"].pop(0))
+
+
+def top_up(project_id, report):
+    project = store.update_project(project_id, fill_slots)
+    missing = project["wanted"] - len(active(project))
+    if missing <= 0:
+        return
+    found = picker.find(transcript(project), missing, *project["length"], project["clips"] + project["pool"], report)
+
+    def add(current):
+        current["pool"].extend(found)
+        fill_slots(current)
+
+    store.update_project(project_id, add)
+
+
+def prepare(project_id, report):
+    folder = store.project_dir(project_id)
+    project = store.load_project(project_id)
+    video = folder / "source.mp4"
+    if not project["duration"]:
+        video, title = media.fetch(project["source"], folder, report)
+        info = media.probe(video)
+        store.update_project(project_id, lambda p: p.update(
+            title=title, duration=info["duration"], width=info["width"], height=info["height"]))
+    if not (folder / "transcript.json").exists():
+        segments = transcribe(video, store.settings()["whisper_model"], report)
+        if not segments:
+            raise RuntimeError("No speech was found in this video")
+        store.write_json(folder / "transcript.json", segments)
+    top_up(project_id, report)
+    if not store.load_project(project_id)["clips"]:
+        raise RuntimeError("No clips found. Try a shorter minimum length")
+    store.update_project(project_id, lambda p: p.update(ready=True))
+
+
+def words_for(project, clip):
+    if clip["words"] is not None:
+        return clip["words"]
+    return captions.words_between(transcript(project), clip["start"], clip["end"])
+
+
+def output_folder(project):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", project["title"]).strip(" .")[:60] or "video"
+    return documents_output() / f"{name} {project['id'][:4]}"
+
+
+def clip_filename(index, clip):
+    name = re.sub(r"[^\w \-]+", "", clip["title"]).strip()[:50] or "clip"
+    return f"{index:02d} {name}.mp4"
+
+
+def export(project_id, report):
+    project = store.load_project(project_id)
+    clips = [c for c in project["clips"] if c["status"] == "kept"]
+    folder = output_folder(project)
+    for index, clip in enumerate(clips, 1):
+        label = f"Exporting {index} of {len(clips)}"
+        target = folder / clip_filename(index, clip)
+        render.render(
+            store.project_dir(project_id) / "source.mp4", clip, clip["style"] or project["style"],
+            words_for(project, clip), target, lambda value: report(label, value))
+        _set_clip(project_id, clip["id"], file=str(target))
+
+
+def _set_clip(project_id, clip_id, **changes):
+    store.update_project(project_id, lambda p: next(c for c in p["clips"] if c["id"] == clip_id).update(changes))
+
+
+def write_posts(project_id, report):
+    project = store.load_project(project_id)
+    clips = [c for c in project["clips"] if c["status"] == "kept" and not c["post"]]
+    for index, clip in enumerate(clips):
+        report("Writing titles and descriptions", index / len(clips))
+        text = " ".join(w["text"] for w in words_for(project, clip))
+        _set_clip(project_id, clip["id"], post=picker.write_post(clip["title"], text))
+
+
+def publish(project_id, options, report):
+    project = store.load_project(project_id)
+    clips = [c for c in project["clips"] if c["status"] == "kept" and c["id"] in options["clips"]]
+    for index, clip in enumerate(clips):
+        if clip.get("url"):
+            continue
+        if not clip.get("file") or not Path(clip["file"]).exists() or not clip["post"]:
+            raise RuntimeError("Export the clips and write their posts before publishing")
+        label = f"Uploading {index + 1} of {len(clips)}"
+        url = youtube.upload(
+            Path(clip["file"]), clip["post"], options["privacy"], options["schedule"].get(clip["id"]),
+            options["for_kids"], lambda value: report(label, value))
+        _set_clip(project_id, clip["id"], url=url)
+
+
+def reveal(project):
+    folder = output_folder(project)
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        os.startfile(folder)
+    return str(folder)
