@@ -39,7 +39,7 @@ DEFAULT_STYLE = {
         "words": 3,
     },
     "cuts": {"enabled": True, "gap": 0.7},
-    "sfx": {"enabled": True, "transition": "whoosh-fast-soft", "intro": "", "volume": 0},
+    "sfx": {"enabled": True, "intro": "", "volume": 0},
 }
 
 
@@ -170,6 +170,8 @@ def new_project(source, wanted, minimum, maximum):
         "wanted": wanted,
         "length": [minimum, maximum],
         "ready": False,
+        "channel": "",
+        "people": [],
         "duration": 0,
         "clips": [],
         "pool": [],

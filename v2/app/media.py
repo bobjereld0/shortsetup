@@ -49,7 +49,8 @@ def download(url, folder, report):
     files = [f for f in folder.glob("download.*") if f.suffix != ".part"]
     if not files:
         raise RuntimeError("The download produced no file")
-    return max(files, key=lambda f: f.stat().st_size), info.get("title") or url
+    meta = {"channel": str(info.get("channel") or info.get("uploader") or "")[:80]}
+    return max(files, key=lambda f: f.stat().st_size), info.get("title") or url, meta
 
 
 def make_playable(source, target, report):
@@ -66,9 +67,9 @@ def make_playable(source, target, report):
 
 def fetch(source, folder, report):
     target = folder / "source.mp4"
-    title = None
+    title, meta = None, {"channel": ""}
     if urlsplit(source).scheme in ("http", "https"):
-        raw, title = download(source, folder, report)
+        raw, title, meta = download(source, folder, report)
     else:
         raw = Path(source.strip().strip('"')).expanduser()
         if not raw.is_file():
@@ -77,4 +78,4 @@ def fetch(source, folder, report):
     make_playable(raw, target, report)
     if raw.parent == folder:
         raw.unlink()
-    return target, title
+    return target, title, meta

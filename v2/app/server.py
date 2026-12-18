@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, jobs, lan, library, notify, paths, pipeline, profiles, resources, sfx, store, updater, voice, youtube
+from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipeline, profiles, resources, sfx, store, updater, voice, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -55,6 +55,9 @@ def project_view(project_id):
         if clip["status"] == "kept":
             clip["lines"] = pipeline.words_for(project, clip)
             clip["cuts"] = pipeline.cut_ranges(project, clip)
+            clip["moves"] = motion.clean(clip.get("moves"), clip["end"] - clip["start"])
+            clip["post_dirty"] = bool(clip.get("url") and clip.get("post") and not pipeline.same_post(clip))
+            clip["post_unknown"] = bool(clip.get("url") and "published" not in clip)
     has_source = (store.project_dir(project_id) / "source.mp4").exists()
     return {**project, "has_source": has_source, "job": jobs.status(project_id)}
 
@@ -95,17 +98,26 @@ def change_clip(project_id, clip_id, body):
                                   if 0 <= s["at"] - moved <= end - start]
                 clip["restored"] = [point - moved for point in clip.get("restored") or []]
                 clip["voice"] = voice.merge([[a - moved, b - moved] for a, b in clip.get("voice") or []], end - start)
+                clip["moves"] = motion.clean([{**m, "at": m["at"] - moved, "end": m["end"] - moved}
+                                              for m in clip.get("moves") or [] if m["end"] - moved > 0], end - start)
                 pipeline.retime(project, clip, round(start, 2), round(end, 2))
         if "voice" in body:
             clip["voice"] = voice.merge(body["voice"], clip["end"] - clip["start"])
+        if "moves" in body:
+            clip["moves"] = motion.clean(body["moves"], clip["end"] - clip["start"])
         for key in ("style", "words", "post", "sounds", "restored"):
             if key in body:
                 clip[key] = store.complete(body[key]) if key == "style" else body[key]
-        if {"start", "end", "style", "words", "sounds", "restored", "voice"} & body.keys():
+        if {"start", "end", "style", "words", "sounds", "restored", "voice", "moves"} & body.keys():
             clip.pop("file", None)
         pipeline.fill_slots(project)
 
     project = store.update_project(project_id, apply)
+    if "post" in body:
+        try:
+            pipeline.rename_exports(project_id)
+        except OSError as error:
+            print(f"Could not rename the exported files yet: {error}")
     if body.get("status") == "rejected" and len(pipeline.active(project)) < project["wanted"]:
         if not jobs.status(project_id)["busy"]:
             jobs.start(project_id, lambda report: pipeline.top_up(project_id, report))
@@ -138,6 +150,26 @@ def project_action(project_id, action, body):
             raise ValueError("Choose who can see the videos")
         jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report),
                    finished=("done", "Published to YouTube", "all selected clips are uploaded"))
+    elif action == "ai-edit":
+        ids = [str(i) for i in body["clips"]] if isinstance(body.get("clips"), list) else None
+        jobs.start(project_id, lambda report: ai_edit.edit(project_id, ids, report), heavy=True,
+                   finished=("input", "AI edit finished", "check the camera moves and sounds, then export"))
+    elif action == "people":
+        names = []
+        for name in body.get("people") or []:
+            name = re.sub(r"\s+", " ", str(name)).strip(" @#,")[:40]
+            if name and name.lower() not in (n.lower() for n in names):
+                names.append(name)
+        store.update_project(project_id, lambda p: p.update(people=names[:8]))
+    elif action == "rewrite-posts":
+        jobs.start(project_id, lambda report: pipeline.rewrite_posts(project_id, report),
+                   finished=("input", "New titles and descriptions are ready", "read them before you publish"))
+    elif action == "update-posts":
+        ids = [str(i) for i in body.get("clips") or []]
+        jobs.start(project_id, lambda report: pipeline.publish(
+            project_id, {"clips": ids, "update": True, "schedule": {}, "for_kids": False, "privacy": "private",
+                         "account": body.get("account")}, report),
+                   finished=("done", "YouTube updated", "the titles and descriptions now match"))
     elif action == "reveal":
         if paths.user() != paths.OWNER:
             raise PermissionError("Only the host computer can open its folders")
@@ -262,6 +294,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, page, "text/html; charset=utf-8")
             if url.path == "/api/pulse":
                 return self.reply(200, self.pulse(parse_qs(url.query)))
+            if url.path == "/api/logs":
+                self.owner_only()
+                return self.reply(200, logs.read(int(parse_qs(url.query).get("after", ["-1"])[0])))
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
@@ -392,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "update"]:
             self.owner_only()
             return updater.apply()
+        if parts == ["api", "quit"]:
+            self.owner_only()
+            return updater.quit()
         if parts == ["api", "sfx"]:
             if not jobs.status("sfx")["busy"]:
                 jobs.start("sfx", sfx.install)

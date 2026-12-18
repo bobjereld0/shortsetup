@@ -9,6 +9,9 @@ RESTART = 42
 
 
 def serve():
+    from app import logs
+
+    logs.start()
     from app import resources, store, updater
     from app.server import serve as create, start_lan
 
@@ -25,7 +28,7 @@ def serve():
         start_lan()
     except ValueError as error:
         print(error)
-    print(f"Shorts Studio is running at {address}\nClose this window to quit.")
+    print(f"Shorts Studio is running at {address}")
     if not os.getenv("SHORTS_NO_BROWSER"):
         webbrowser.open(address)
     try:
@@ -36,12 +39,35 @@ def serve():
     return RESTART if updater.restart_requested else 0
 
 
+def hide_console():
+    """On Windows, starts the app again with no console window and tells the caller to close this one.
+
+    Set SHORTS_VISIBLE=1 to keep the console, for example when something needs debugging.
+    The output is still available in the app, behind the Terminal button.
+    """
+    if os.name != "nt" or os.getenv("SHORTS_VISIBLE") or os.getenv("SHORTS_HIDDEN"):
+        return False
+    folder, name = os.path.split(sys.executable)
+    executable = os.path.join(folder, "python.exe") if name.lower() == "pythonw.exe" else sys.executable
+    no_window, new_group = 0x08000000, 0x00000200
+    try:
+        subprocess.Popen(
+            [executable, os.path.abspath(__file__)], env={**os.environ, "SHORTS_HIDDEN": "1"},
+            creationflags=no_window | new_group, close_fds=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
+
 def main():
     if os.getenv("SHORTS_CHILD") == "1":
         sys.exit(serve())
     missing = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
     if missing:
         sys.exit(f"Missing {', '.join(missing)}. Run the installer again.")
+    if hide_console():
+        sys.exit(0)
     environment = {**os.environ, "SHORTS_CHILD": "1"}
     try:
         while (code := subprocess.call([sys.executable, os.path.abspath(__file__)], env=environment)) == RESTART:

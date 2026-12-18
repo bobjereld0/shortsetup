@@ -58,13 +58,16 @@ $py = Join-Path $venv "Scripts\python.exe"
 & $py -m pip install --upgrade -r (Join-Path $source "v2\requirements.txt"); Check "Package install"
 
 $documents = [Environment]::GetFolderPath("MyDocuments")
-$bat = Join-Path $documents "Shorts Studio.bat"
+$launcher = Join-Path $documents "Shorts Studio.vbs"
 @'
-@echo off
-title Shorts Studio
-"%LOCALAPPDATA%\ShortsStudio\venv\Scripts\python.exe" "%LOCALAPPDATA%\ShortsStudio\source\v2\run.py"
-if errorlevel 1 pause
-'@ | Set-Content -Encoding ascii $bat
+Set shell = CreateObject("WScript.Shell")
+base = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%\ShortsStudio")
+quote = Chr(34)
+shell.Run quote & base & "\venv\Scripts\pythonw.exe" & quote & " " & quote & base & "\source\v2\run.py" & quote, 0, False
+'@ | Set-Content -Encoding ascii $launcher
+# The old launcher opened a console window. The new one runs without it.
+Remove-Item (Join-Path $documents "Shorts Studio.bat") -ErrorAction SilentlyContinue
 
-Write-Host "`nSetup done. Start it by double-clicking: $bat" -ForegroundColor Green
-Start-Process $bat
+Write-Host "`nSetup done. Start it by double-clicking: $launcher" -ForegroundColor Green
+Write-Host "It opens in your browser. The Terminal button inside the app shows what the old window showed." -ForegroundColor Green
+Start-Process $launcher

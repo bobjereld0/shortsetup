@@ -11,7 +11,7 @@ import urllib.request
 from . import paths
 from .store import save_settings, settings
 
-SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+SCOPES = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.upload"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 BUNDLED = paths.ROOT / "google_client.json"
@@ -78,6 +78,9 @@ def _request(request):
         detail = error.read().decode(errors="replace")
         if "invalid_grant" in detail:
             raise Expired("invalid_grant")
+        if error.code == 403 and ("insufficientPermissions" in detail or "SCOPE_INSUFFICIENT" in detail):
+            raise RuntimeError("This channel was connected before editing was allowed. "
+                               "Remove it in Settings and connect it again, then try again")
         raise RuntimeError(f"YouTube error {error.code}: {detail[:400]}")
 
 
@@ -177,6 +180,25 @@ def upload(path, post, privacy, publish_at, for_kids, progress, account_id=None)
             headers={"Content-Type": "video/mp4", "Content-Length": str(size)},
         ))
     return f"https://youtube.com/shorts/{video['id']}"
+
+
+def update_video(video_id, post, account_id=None):
+    """Changes the title and description of a video that is already on YouTube."""
+    access = _access(find_account(account_id))
+    headers = {"Authorization": f"Bearer {access}"}
+    items = _request(urllib.request.Request(
+        f"https://www.googleapis.com/youtube/v3/videos?part=snippet&id={video_id}", headers=headers))[1].get("items")
+    if not items:
+        raise RuntimeError("That video was not found on this channel. It may have been deleted or belongs to another channel")
+    snippet = items[0]["snippet"]
+    clean = lambda text: text.replace("<", "").replace(">", "")
+    body = {"id": video_id, "snippet": {
+        "title": clean(post["title"])[:100] or snippet["title"], "description": clean(post["description"])[:4900],
+        "categoryId": snippet.get("categoryId", "20"),
+        **({"tags": snippet["tags"]} if snippet.get("tags") else {})}}
+    _request(urllib.request.Request(
+        "https://www.googleapis.com/youtube/v3/videos?part=snippet", data=json.dumps(body).encode(), method="PUT",
+        headers={**headers, "Content-Type": "application/json; charset=UTF-8"}))
 
 
 def set_thumbnail(video_id, image, waiting, account_id=None):

@@ -22,18 +22,31 @@ def fill_slots(project):
         project["clips"].append(project["pool"].pop(0))
 
 
+ROUNDS = 3
+
+
 def top_up(project_id, report):
+    """Fills the clip slots. The AI sometimes returns fewer good moments than asked for, so ask again a few times."""
     project = store.update_project(project_id, fill_slots)
-    missing = project["wanted"] - len(active(project))
-    if missing <= 0:
-        return
-    found = picker.find(transcript(project), missing, *project["length"], project["clips"] + project["pool"], report)
+    segments = transcript(project)
+    for round_number in range(ROUNDS):
+        missing = project["wanted"] - len(active(project))
+        if missing <= 0:
+            break
+        found = picker.find(segments, missing, *project["length"], project["clips"] + project["pool"], report, round_number)
 
-    def add(current):
-        current["pool"].extend(found)
-        fill_slots(current)
+        def add(current):
+            current["pool"].extend(found)
+            fill_slots(current)
 
-    store.update_project(project_id, add)
+        project = store.update_project(project_id, add)
+    short = project["wanted"] - len(active(project))
+
+    def note(current):
+        current["note"] = (f"Only {len(active(current))} of {current['wanted']} good moments were found in this video. "
+                           "Press Find more to look again, or try a shorter minimum length.") if short > 0 else ""
+
+    store.update_project(project_id, note)
 
 
 def fetch_sounds(report):
@@ -50,10 +63,10 @@ def prepare(project_id, report):
     video = folder / "source.mp4"
     if not video.exists():
         first_time = not project["duration"]
-        video, title = media.fetch(project["source"], folder, report)
+        video, title, meta = media.fetch(project["source"], folder, report)
         info = media.probe(video)
         store.update_project(project_id, lambda p: p.update(
-            title=title if first_time else p["title"],
+            title=title if first_time else p["title"], channel=meta["channel"],
             duration=info["duration"], width=info["width"], height=info["height"]))
     if not (folder / "transcript.json").exists():
         segments = transcribe(
@@ -61,10 +74,27 @@ def prepare(project_id, report):
         if not segments:
             raise RuntimeError("No speech was found in this video")
         store.write_json(folder / "transcript.json", segments)
+    find_people(project_id, report)
     top_up(project_id, report)
     if not store.load_project(project_id)["clips"]:
         raise RuntimeError("No clips found. Try a shorter minimum length")
     store.update_project(project_id, lambda p: p.update(ready=True))
+
+
+def find_people(project_id, report):
+    """Works out who is in the video once, so the posts can name them. A failure here never stops the work."""
+    project = store.load_project(project_id)
+    if project.get("people"):
+        return
+    report("Finding out who is in the video")
+    try:
+        names = picker.find_people(project["title"], project.get("channel", ""), transcript(project))
+    except Exception as error:
+        if getattr(error, "notified", False):
+            raise
+        print(f"Could not find the names in the video: {error}")
+        return
+    store.update_project(project_id, lambda p: p.update(people=names))
 
 
 def words_for(project, clip):
@@ -96,9 +126,38 @@ def output_folder(project):
     return base / f"{name} {project['id'][:4]}"
 
 
+def clip_title(clip):
+    return ((clip.get("post") or {}).get("title") or clip["title"]).strip()
+
+
 def clip_filename(index, clip):
-    name = re.sub(r"[^\w \-]+", "", clip["title"]).strip()[:50] or "clip"
+    name = re.sub(r"\s+", " ", re.sub(r"[^\w \-]+", "", clip_title(clip))).strip()[:50] or "clip"
     return f"{index:02d} {name}.mp4"
+
+
+def rename_exports(project_id):
+    """Keeps the exported video and thumbnail file names in step with the title in the post."""
+    project = store.load_project(project_id)
+    folder = output_folder(project)
+    kept = [c for c in project["clips"] if c["status"] == "kept"]
+    changes = {}
+    for index, clip in enumerate(kept, 1):
+        video = Path(clip["file"]) if clip.get("file") else None
+        if not video or not video.is_file():
+            continue
+        target = folder / clip_filename(index, clip)
+        if target == video:
+            continue
+        found = {"file": str(target)}
+        os.replace(video, target)
+        image = Path((clip.get("thumb") or {}).get("file", ""))
+        if image.is_file():
+            new_image = target.with_suffix(".jpg")
+            os.replace(image, new_image)
+            found["thumb"] = {**clip["thumb"], "file": str(new_image)}
+        changes[clip["id"]] = found
+    for clip_id, found in changes.items():
+        _set_clip(project_id, clip_id, **found)
 
 
 def cut_ranges(project, clip):
@@ -149,6 +208,7 @@ def export(project_id, report):
         raise RuntimeError("The downloaded video was deleted. Download it again first")
     clips = [c for c in project["clips"] if c["status"] == "kept"]
     folder = output_folder(project)
+    targets = {folder / clip_filename(index, clip) for index, clip in enumerate(clips, 1)}
     for index, clip in enumerate(clips, 1):
         label = f"Exporting {index} of {len(clips)}"
         target = folder / clip_filename(index, clip)
@@ -156,39 +216,65 @@ def export(project_id, report):
             store.project_dir(project_id) / "source.mp4", clip, clip["style"] or project["style"],
             words_for(project, clip), target, lambda value: report(label, value))
         _set_clip(project_id, clip["id"], file=str(target))
+        old = Path(clip["file"]) if clip.get("file") else None
+        if old and old not in targets and old.is_file() and old.parent == folder:
+            old.unlink(missing_ok=True)
 
 
 def _set_clip(project_id, clip_id, **changes):
     store.update_project(project_id, lambda p: next(c for c in p["clips"] if c["id"] == clip_id).update(changes))
 
 
-def write_posts(project_id, report):
+def write_posts(project_id, report, force=False, only=None):
     project = store.load_project(project_id)
-    clips = [c for c in project["clips"] if c["status"] == "kept" and not c["post"]]
+    clips = [c for c in project["clips"] if c["status"] == "kept" and (force or not c["post"])
+             and (only is None or c["id"] in only)]
     for index, clip in enumerate(clips):
         report("Writing titles and descriptions", index / len(clips))
         text = " ".join(w["text"] for w in words_for(project, clip))
-        _set_clip(project_id, clip["id"], post=picker.write_post(clip["title"], text))
+        post = picker.write_post(clip["title"], text, project["title"], project.get("channel", ""), project.get("people") or [])
+        _set_clip(project_id, clip["id"], post=post)
+    rename_exports(project_id)
+
+
+def rewrite_posts(project_id, report):
+    write_posts(project_id, report, force=True)
+    if not (store.project_dir(project_id) / "source.mp4").exists():
+        return
+    for clip in [c for c in store.load_project(project_id)["clips"] if c["status"] == "kept" and c.get("thumb")]:
+        make_thumbnail(project_id, clip["id"], text=clip["post"]["title"])
+
+
+def same_post(clip):
+    published = clip.get("published") or {}
+    post = clip.get("post") or {}
+    return published.get("title") == post.get("title") and published.get("description") == post.get("description")
 
 
 def publish(project_id, options, report):
+    rename_exports(project_id)
     project = store.load_project(project_id)
     clips = [c for c in project["clips"] if c["status"] == "kept" and c["id"] in options["clips"]]
     for index, clip in enumerate(clips):
+        account = options.get("account") or clip.get("account")
         if clip.get("url"):
+            changed = "published" in clip and not same_post(clip)
+            if clip.get("post") and (changed or options.get("update")):
+                report(f"Updating {index + 1} of {len(clips)} on YouTube")
+                youtube.update_video(clip["url"].rsplit("/", 1)[1], clip["post"], clip.get("account") or account)
+                _set_clip(project_id, clip["id"], published=dict(clip["post"]))
             continue
         if not clip.get("file") or not Path(clip["file"]).exists() or not clip["post"]:
             raise RuntimeError("Export the clips and write their posts before publishing")
         label = f"Uploading {index + 1} of {len(clips)}"
         url = youtube.upload(
             Path(clip["file"]), clip["post"], options["privacy"], options["schedule"].get(clip["id"]),
-            options["for_kids"], lambda value: report(label, value), options.get("account"))
-        _set_clip(project_id, clip["id"], url=url, thumb_note="")
+            options["for_kids"], lambda value: report(label, value), account)
+        _set_clip(project_id, clip["id"], url=url, thumb_note="", published=dict(clip["post"]), account=account)
         image = Path((clip.get("thumb") or {}).get("file", ""))
         if image.is_file():
             try:
-                youtube.set_thumbnail(url.rsplit("/", 1)[1], image, lambda: report("Waiting for YouTube to process"),
-                                      options.get("account"))
+                youtube.set_thumbnail(url.rsplit("/", 1)[1], image, lambda: report("Waiting for YouTube to process"), account)
             except Exception as error:
                 _set_clip(project_id, clip["id"], thumb_note=f"Thumbnail not set: {str(error)[:200]}")
 

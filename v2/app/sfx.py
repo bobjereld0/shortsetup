@@ -42,6 +42,8 @@ def find(sound_id):
 
 
 def placements(style, extra, ranges, segments):
+    """Sounds only go where the person or the AI editor put them, plus the optional one at the start.
+    Cuts never get a sound."""
     from .cuts import shift
 
     if not style["enabled"]:
@@ -49,13 +51,6 @@ def placements(style, extra, ranges, segments):
     moments = []
     if style["intro"]:
         moments.append((style["intro"], 0.0))
-    if style["transition"]:
-        position, last = 0.0, -10.0
-        for start, end in segments[:-1]:
-            position += end - start
-            if position - last >= 1.5:
-                moments.append((style["transition"], position))
-                last = position
     moments += [(item["id"], shift(float(item["at"]), ranges)) for item in extra or []]
     result = []
     for sound_id, moment in moments:

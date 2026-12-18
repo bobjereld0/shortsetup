@@ -3,18 +3,23 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import cuts, resources, sfx, voice
+from . import cuts, motion, resources, sfx, voice
 from .captions import ass
 from .media import probe
 
 WIDTH, HEIGHT = 1080, 1920
 
 
-def _crop(box):
+def _crop(box, style=None, moves=None, name=None):
     w = min(1, max(0.02, float(box["w"])))
     h = min(1, max(0.02, float(box["h"])))
     x = min(1 - w, max(0, float(box["x"])))
     y = min(1 - h, max(0, float(box["y"])))
+    if moves and name and any(name in move["pos"] for move in moves):
+        # The box moves, so the position is worked out again for every frame.
+        style = {"boxes": {name: {**box, "w": w, "h": h, "x": x, "y": y}}}
+        fx, fy = motion.expression(style, moves, name, "x"), motion.expression(style, moves, name, "y")
+        return f"crop=iw*{w:.5f}:ih*{h:.5f}:x='iw*({fx})':y='ih*({fy})'"
     return f"crop=iw*{w:.5f}:ih*{h:.5f}:iw*{x:.5f}:ih*{y:.5f}"
 
 
@@ -22,21 +27,21 @@ def _cover(width, height):
     return f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
 
 
-def filtergraph(style, label="0:v"):
+def filtergraph(style, label="0:v", moves=None):
     boxes = style["boxes"]
     if style["layout"] == "split":
         top = round(HEIGHT * min(0.7, max(0.2, style["split"])) / 2) * 2
         return (
-            f"[{label}]split=2[a][b];[a]{_crop(boxes['top'])},{_cover(WIDTH, top)}[t];"
-            f"[b]{_crop(boxes['bottom'])},{_cover(WIDTH, HEIGHT - top)}[u];[t][u]vstack"
+            f"[{label}]split=2[a][b];[a]{_crop(boxes['top'], style, moves, 'top')},{_cover(WIDTH, top)}[t];"
+            f"[b]{_crop(boxes['bottom'], style, moves, 'bottom')},{_cover(WIDTH, HEIGHT - top)}[u];[t][u]vstack"
         )
     if style["layout"] == "full":
         return (
             f"[{label}]split=2[a][b];[a]{_cover(270, 480)},gblur=sigma=8,scale={WIDTH}:{HEIGHT},setsar=1[back];"
-            f"[b]{_crop(boxes['full'])},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:"
+            f"[b]{_crop(boxes['full'], style, moves, 'full')},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:"
             "force_divisible_by=2,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2"
         )
-    return f"[{label}]{_crop(boxes['fill'])},{_cover(WIDTH, HEIGHT)}"
+    return f"[{label}]{_crop(boxes['fill'], style, moves, 'fill')},{_cover(WIDTH, HEIGHT)}"
 
 
 def run(arguments, folder, duration=None, progress=None):
@@ -84,7 +89,7 @@ def render(source, clip, style, words, target, progress):
         parts.append(f"{joined}concat=n={len(segments)}:v=1:a={int(has_audio)}[cv]" + ("[ca]" if has_audio else ""))
         video, audio = "cv", "ca" if has_audio else None
     with tempfile.TemporaryDirectory() as folder:
-        graph = filtergraph(style, video)
+        graph = filtergraph(style, video, motion.shifted(clip.get("moves"), length, ranges))
         if style["captions"]["enabled"] and words:
             Path(folder, "captions.ass").write_text(ass(cuts.remap(words, ranges), style["captions"]), encoding="utf-8")
             graph += ",ass=captions.ass"

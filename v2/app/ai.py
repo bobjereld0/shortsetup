@@ -1,4 +1,5 @@
 """Asks an AI service for JSON. Keeps a pool of keys and moves on to the next one when a key runs out."""
+import base64
 import json
 import re
 import time
@@ -141,8 +142,9 @@ def _post(url, headers, body):
         return json.load(response)
 
 
-def _gemini(entry, prompt):
-    body = {"contents": [{"parts": [{"text": prompt}]}],
+def _gemini(entry, prompt, images=()):
+    parts = [{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(image).decode()}} for image in images]
+    body = {"contents": [{"parts": [*parts, {"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}
     for model in dict.fromkeys([entry.get("model") or PROVIDERS["gemini"]["model"], *FALLBACKS]):
         try:
@@ -156,19 +158,26 @@ def _gemini(entry, prompt):
     raise KeyProblem("limited", 60, "No Gemini model was available")
 
 
-def _openai(entry, prompt):
+def _openai(entry, prompt, images=()):
     base = entry.get("base_url") or PROVIDERS["openai"]["base"]
+    content = prompt + JSON_ONLY
+    if images:
+        content = [*({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(i).decode()}}
+                     for i in images), {"type": "text", "text": content}]
     data = _post(f"{base}/chat/completions", {"Authorization": f"Bearer {entry['key']}"},
                  {"model": entry.get("model") or PROVIDERS["openai"]["model"], "temperature": 0.4,
-                  "messages": [{"role": "user", "content": prompt + JSON_ONLY}]})
+                  "messages": [{"role": "user", "content": content}]})
     return data["choices"][0]["message"]["content"]
 
 
-def _anthropic(entry, prompt):
+def _anthropic(entry, prompt, images=()):
+    content = [*({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                              "data": base64.b64encode(i).decode()}} for i in images),
+                {"type": "text", "text": prompt + JSON_ONLY}]
     data = _post("https://api.anthropic.com/v1/messages",
                  {"x-api-key": entry["key"], "anthropic-version": "2023-06-01"},
                  {"model": entry.get("model") or PROVIDERS["anthropic"]["model"], "max_tokens": 8000,
-                  "messages": [{"role": "user", "content": prompt + JSON_ONLY}]})
+                  "messages": [{"role": "user", "content": content}]})
     return "".join(block.get("text", "") for block in data["content"])
 
 
@@ -210,11 +219,11 @@ def _classify(provider, code, detail, headers):
     raise RuntimeError(f"{PROVIDERS[provider]['label']} rejected the request ({code}): {detail[:300]}")
 
 
-def _call(entry, prompt):
+def _call(entry, prompt, images=()):
     last = ""
     for attempt in range(3):
         try:
-            return _parse(CALLS[entry["provider"]](entry, prompt))
+            return _parse(CALLS[entry["provider"]](entry, prompt, images))
         except urllib.error.HTTPError as error:
             problem = _classify(entry["provider"], error.code, error.read().decode(errors="replace")[:800], error.headers)
             if problem.status != "transient":
@@ -239,7 +248,7 @@ def _give_up(entries):
     raise AllKeysUsedUp(message)
 
 
-def ask(prompt):
+def ask(prompt, images=()):
     waited = 0
     while True:
         entries = pool()
@@ -256,7 +265,7 @@ def ask(prompt):
             _give_up(entries)
         for entry in ready:
             try:
-                answer = _call(entry, prompt)
+                answer = _call(entry, prompt, images)
             except KeyProblem as problem:
                 _mark(entry["id"], problem.status if problem.status == "invalid" else "limited", problem.seconds, problem.note)
                 continue

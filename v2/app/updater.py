@@ -51,3 +51,12 @@ def apply():
     restart_requested = True
     threading.Timer(0.5, server.shutdown).start()
     return {"restarting": True}
+
+
+def quit():
+    """Stops the app. There is no console window to close any more."""
+    global restart_requested
+    restart_requested = False
+    print("Quit requested from the app.")
+    threading.Timer(0.5, server.shutdown).start()
+    return {"quitting": True}
