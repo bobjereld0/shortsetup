@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipeline, profiles, resources, sfx, store, updater, voice, youtube
+from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -331,6 +331,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, library.overview())
             if parts[:2] == ["api", "projects"] and len(parts) == 3:
                 return self.reply(200, project_view(parts[2]))
+            if parts[0] == "preview" and len(parts) == 3:
+                start, end = (int(v) / 1000 for v in parts[2].removesuffix(".mp4").split("-"))
+                return self.send_file(preview.clip_file(parts[1], start, end)[0])
+            if parts[:2] == ["api", "preview"] and len(parts) == 4:
+                start, end = (float(v) for v in parts[3].split("-"))
+                path, lead = preview.clip_file(parts[2], start, end)
+                return self.reply(200, {"url": f"/preview/{parts[2]}/{path.name}", "lead": lead})
             if parts[0] == "media" and len(parts) == 2:
                 return self.send_file(store.project_dir(parts[1]) / "source.mp4")
             path = (WEB / (url.path.lstrip("/") or "index.html")).resolve()

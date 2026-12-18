@@ -1,20 +1,36 @@
-import { state, h, projectApi, keptClips, clock } from "./core.js";
+import { state, h, api, projectApi, keptClips, clock } from "./core.js";
 import { icon } from "./icons.js";
 
 // Each clip keeps one card, and the card keeps its video. Keeping or skipping changes the card in place,
 // so nothing reloads and the videos nearby stay buffered.
 function makeCard(first, change, watch) {
   let clip = first;
-  const video = h("video", { src: `/media/${state.project.id}#t=${clip.start}`, preload: "metadata", playsInline: true });
+  const video = h("video", { preload: "metadata", playsInline: true });
+  let lead = 0;
+  let loaded = "";
+  const length = () => clip.end - clip.start;
+  const load = async () => {
+    const range = `${clip.start}-${clip.end}`;
+    if (range === loaded) return;
+    loaded = range;
+    try {
+      const made = await api(`preview/${state.project.id}/${range}`);
+      if (loaded !== range) return;
+      lead = made.lead;
+      video.src = `${made.url}#t=${lead}`;
+    } catch {
+      loaded = "";
+    }
+  };
   const toggle = () => {
     if (!video.paused) return video.pause();
     document.querySelectorAll("video").forEach((other) => other.pause());
-    if (video.currentTime < clip.start || video.currentTime >= clip.end - 0.2) video.currentTime = clip.start;
+    if (video.currentTime < lead || video.currentTime >= lead + length() - 0.2) video.currentTime = lead;
     video.play();
   };
   video.onclick = toggle;
   video.ontimeupdate = () => {
-    if (video.currentTime >= clip.end) video.pause();
+    if (video.currentTime >= lead + length()) video.pause();
   };
 
   const trim = (edge, label) => h("div", { className: "trimmer" },
@@ -49,7 +65,7 @@ function makeCard(first, change, watch) {
       const kept = clip.status === "kept";
       keep.className = `keep ${kept ? "on" : ""}`;
       keep.replaceChildren(icon("check"), kept ? "Kept" : "Keep");
-      if (moved && video.paused) video.currentTime = clip.start;
+      if (moved || !loaded) load();
     },
   };
 }
