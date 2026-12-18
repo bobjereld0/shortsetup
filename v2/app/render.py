@@ -39,9 +39,13 @@ def filtergraph(style, label="0:v"):
     return f"[{label}]{_crop(boxes['fill'])},{_cover(WIDTH, HEIGHT)}"
 
 
-def run(arguments, folder, duration=None, progress=None):
+LIGHT = ["-filter_threads", "1", "-filter_complex_threads", "1"]
+
+
+def run(arguments, folder, duration=None, progress=None, light=False):
+    command = [*arguments[:-1], "-threads", "1", arguments[-1]] if light else arguments
     process = subprocess.Popen(
-        ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1", *arguments],
+        ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1", *(LIGHT if light else []), *command],
         cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding="utf-8", errors="replace",
     )
@@ -51,6 +55,8 @@ def run(arguments, folder, duration=None, progress=None):
             progress(min(1, int(match.group(1)) / 1e6 / duration))
     errors = process.stderr.read()
     if process.wait():
+        if not light and "allocat" in errors.lower():
+            return run(arguments, folder, duration, progress, light=True)
         raise RuntimeError(f"Export failed: {errors.strip()[-400:]}")
 
 

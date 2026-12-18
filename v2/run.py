@@ -27,6 +27,9 @@ def serve():
     except KeyboardInterrupt:
         pass
     server.server_close()
+    if updater.restart_requested and os.getenv("SHORTS_CHILD") != "1":
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], env={**os.environ, "SHORTS_NO_BROWSER": "1"})
+        return 0
     return RESTART if updater.restart_requested else 0
 
 

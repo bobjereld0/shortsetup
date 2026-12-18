@@ -4,9 +4,10 @@ import sys
 import threading
 
 from . import jobs
-from .paths import DATA, ROOT
+from .paths import ROOT
 
 REPOSITORY = ROOT.parent
+BRANCH = "v2"
 RESTART = 42
 SCRIPTS = "https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2"
 INSTALL = f'irm "{SCRIPTS}/install.ps1" | iex' if os.name == "nt" else f"curl -fsSL {SCRIPTS}/install.sh | bash"
@@ -15,7 +16,7 @@ restart_requested = False
 
 
 def managed():
-    return REPOSITORY.resolve() == (DATA.parent / "source").resolve() and (REPOSITORY / ".git").is_dir()
+    return (REPOSITORY / ".git").exists()
 
 
 def _git(*arguments):
@@ -25,11 +26,15 @@ def _git(*arguments):
     return result.stdout.strip()
 
 
+def _branch():
+    name = _git("rev-parse", "--abbrev-ref", "HEAD")
+    return BRANCH if name == "HEAD" else name
+
+
 def check():
     if not managed():
         return {"available": False, "managed": False, "install": INSTALL}
-    branch = _git("rev-parse", "--abbrev-ref", "HEAD")
-    _git("fetch", "--depth", "1", "origin", branch)
+    _git("fetch", "--depth", "1", "origin", _branch())
     return {
         "available": _git("rev-parse", "HEAD") != _git("rev-parse", "FETCH_HEAD"),
         "managed": True,
@@ -42,12 +47,14 @@ def apply():
     global restart_requested
     if jobs.any_busy():
         raise ValueError("Wait for the current task to finish, then update")
-    if os.environ.get("SHORTS_CHILD") != "1":
-        raise ValueError("Start the app with its launcher to update it")
     if not check()["available"]:
         return {"restarting": False}
     _git("reset", "--hard", "FETCH_HEAD")
-    subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(ROOT / "requirements.txt")], check=True)
+    packages = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(ROOT / "requirements.txt")],
+        capture_output=True, text=True)
+    if packages.returncode:
+        raise RuntimeError(f"Updated the app but not its packages: {packages.stderr.strip()[-200:]}")
     restart_requested = True
     threading.Timer(0.5, server.shutdown).start()
     return {"restarting": True}

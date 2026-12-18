@@ -1,110 +1,134 @@
 import gc
+import os
 import subprocess
-from pathlib import Path
+import time
 
-from . import store
+from .media import probe
 from .paths import MODELS
+from .store import read_json, write_json
 
 RATE = 16000
-CHUNK = 300
-OVERLAP = 5
-SMALLER = {"medium": "small", "small": "base", "base": "tiny"}
+PIECE_SECONDS = 300
+SEARCH_SECONDS = 30
+SIZES = ["medium", "small", "base", "tiny"]
+MEMORY_HINTS = ("alloc", "out of memory", "not enough memory")
 
 
-def _duration(path):
-    result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    try:
-        return float(result.stdout)
-    except ValueError:
-        return 0
+def _quiet_point(audio):
+    import numpy
+
+    window = RATE // 5
+    first = len(audio) - SEARCH_SECONDS * RATE
+    tail = audio[first:]
+    loudness = numpy.abs(tail[:len(tail) // window * window]).reshape(-1, window).mean(axis=1)
+    return first + int(loudness.argmin()) * window + window // 2
 
 
-def _windows(path, first):
-    """Decode the audio one window at a time so memory use does not depend on the video length."""
+def _pieces(path, start):
     import numpy
 
     process = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-nostdin", "-ss", str(first * CHUNK), "-i", str(path),
-         "-vn", "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
-    step, size = CHUNK * RATE * 4, (CHUNK + OVERLAP) * RATE * 4
-    buffer, index = b"", first
+        ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-i", str(path), "-map", "0:a:0",
+         "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    carry = numpy.zeros(0, numpy.float32)
+    offset = start
     try:
         while True:
-            data = process.stdout.read(size - len(buffer))
-            buffer += data
-            last = len(buffer) < size
-            yield index, numpy.frombuffer(buffer, dtype="<f4", count=len(buffer) // 4).copy(), last
-            if last:
-                return
-            buffer = buffer[step:]
-            index += 1
+            wanted = PIECE_SECONDS * RATE - len(carry)
+            data = process.stdout.read(wanted * 2)
+            fresh = numpy.frombuffer(data[:len(data) // 2 * 2], numpy.int16).astype(numpy.float32) / 32768
+            audio = numpy.concatenate([carry, fresh])
+            if len(fresh) < wanted:
+                if len(audio):
+                    yield offset, audio, offset + len(audio) / RATE
+                break
+            cut = _quiet_point(audio)
+            yield offset, audio[:cut], offset + cut / RATE
+            carry = audio[cut:].copy()
+            offset += cut / RATE
+        if process.wait():
+            raise RuntimeError("The audio in this video could not be read")
     finally:
-        process.kill()
-        process.wait()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
-def _run(path, model_name, device, compute, duration, report):
+def _remaining(seconds):
+    if seconds >= 5400:
+        return f"about {seconds / 3600:.1f} hours left"
+    return f"about {max(1, round(seconds / 60))} min left"
+
+
+def _run(path, model_name, device, compute, saved, save, report):
     from faster_whisper import WhisperModel
+    from faster_whisper.vad import get_speech_timestamps
 
-    partial = path.with_name("transcript.partial.json")
-    saved = store.read_json(partial, {})
-    done = saved.get("done", 0) if saved.get("chunk") == CHUNK else 0
-    result = saved.get("segments", []) if done else []
-    model = WhisperModel(model_name, device=device, compute_type=compute, download_root=str(MODELS))
-    total = max(duration, 1)
-    for index, samples, last in _windows(path, done):
-        offset = index * CHUNK
-        end = None if last else offset + CHUNK
-        if len(samples) >= RATE // 10:
-            segments, _ = model.transcribe(samples, word_timestamps=True, vad_filter=True, beam_size=5)
+    model = WhisperModel(
+        model_name, device=device, compute_type=compute, download_root=str(MODELS),
+        cpu_threads=min(8, max(1, (os.cpu_count() or 2) - 1)))
+    total = max(probe(path)["duration"], 1)
+    resumed, began = saved["done"], time.monotonic()
+    label = "Transcribing"
+    report(label, resumed / total)
+    for offset, audio, end in _pieces(path, resumed):
+        found = []
+        if get_speech_timestamps(audio):
+            segments, info = model.transcribe(
+                audio, language=saved["language"], word_timestamps=True, vad_filter=True, beam_size=5)
             for segment in segments:
-                middle = offset + (segment.start + segment.end) / 2
-                if middle < offset or (end is not None and middle >= end):
-                    continue
-                result.append({
-                    "start": offset + segment.start,
-                    "end": offset + segment.end,
+                found.append({
+                    "start": round(offset + segment.start, 3),
+                    "end": round(offset + segment.end, 3),
                     "text": segment.text.strip(),
-                    "words": [{"start": offset + w.start, "end": offset + w.end, "text": w.word.strip()}
-                              for w in segment.words or []],
+                    "words": [{"start": round(offset + w.start, 3), "end": round(offset + w.end, 3),
+                               "text": w.word.strip()} for w in segment.words or []],
                 })
-                report("Transcribing", min(1, (offset + segment.end) / total))
-        del samples
-        gc.collect()
-        store.write_json(partial, {"chunk": CHUNK, "done": index + 1, "segments": result})
-    return result
+                report(label, min(1, (offset + segment.end) / total))
+            if not saved["language"] and info.language_probability > 0.6:
+                saved["language"] = info.language
+        saved["segments"].extend(found)
+        saved["done"] = end
+        save(saved)
+        if end < total - 1:
+            rate = (end - resumed) / max(time.monotonic() - began, 0.001)
+            label = f"Transcribing, {_remaining((total - end) / rate)}"
+        report(label, min(1, end / total))
+    return saved["segments"]
 
 
-def _out_of_memory(error):
-    text = str(error).lower()
-    return isinstance(error, MemoryError) or "memory" in text or "alloc" in text
+def _lacks_memory(error):
+    return isinstance(error, MemoryError) or any(hint in str(error).lower() for hint in MEMORY_HINTS)
 
 
-def transcribe(path, model_name, report, duration=0):
-    path = Path(path)
-    duration = duration or _duration(path)
+def transcribe(path, model_name, partial, report):
+    if probe(path)["audio"] is None:
+        return []
+    saved = read_json(partial, None) or {"done": 0.0, "language": None, "segments": []}
+
+    def save(state):
+        write_json(partial, state)
+
     report("Loading speech model (first run downloads it)")
-    result = None
     try:
         import ctranslate2
         if ctranslate2.get_cuda_device_count():
-            result = _run(path, model_name, "cuda", "float16", duration, report)
+            return _run(path, model_name, "cuda", "float16", saved, save, report)
     except Exception as error:
         print(f"GPU unavailable, using CPU: {error}")
-    name = model_name
-    while result is None:
+        gc.collect()
+
+    lighter = SIZES[SIZES.index(model_name):] if model_name in SIZES else [model_name]
+    for size in lighter:
+        saved = read_json(partial, None) or saved
         try:
-            result = _run(path, name, "cpu", "int8", duration, report)
+            return _run(path, size, "cpu", "int8", saved, save, report)
         except Exception as error:
-            if name not in SMALLER or not _out_of_memory(error):
+            if not _lacks_memory(error) or size == lighter[-1]:
+                if _lacks_memory(error):
+                    raise RuntimeError("Not enough free memory. Close other programs, then press Retry") from error
                 raise
-            name = SMALLER[name]
-            print(f"Not enough memory, switching to the {name} speech model: {error}")
-            report(f"Not enough memory, switching to the {name} speech model")
-    path.with_name("transcript.partial.json").unlink(missing_ok=True)
-    return result
+            print(f"Not enough memory for the {size} speech model: {error}")
+            report("Low memory, switching to a lighter speech model")
+        gc.collect()

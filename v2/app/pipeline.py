@@ -56,11 +56,12 @@ def prepare(project_id, report):
             title=title if first_time else p["title"],
             duration=info["duration"], width=info["width"], height=info["height"]))
     if not (folder / "transcript.json").exists():
-        segments = transcribe(
-            video, store.settings()["whisper_model"], report, store.load_project(project_id)["duration"])
+        partial = folder / "transcript.part.json"
+        segments = transcribe(video, store.settings()["whisper_model"], partial, report)
         if not segments:
             raise RuntimeError("No speech was found in this video")
         store.write_json(folder / "transcript.json", segments)
+        partial.unlink(missing_ok=True)
     top_up(project_id, report)
     if not store.load_project(project_id)["clips"]:
         raise RuntimeError("No clips found. Try a shorter minimum length")
