@@ -8,6 +8,17 @@ from .captions import ass
 from .media import probe
 
 WIDTH, HEIGHT = 1080, 1920
+MAX_WIDTH = 2160
+
+
+def output_size(style, width, height):
+    """1080 by 1920 at the least. A sharper original is exported larger, up to 2160 by 3840, so no detail is thrown away."""
+    boxes = style["boxes"]
+    names = {"split": ("top", "bottom"), "full": ("full",)}.get(style["layout"], ("fill",))
+    native = max(min(1, max(0.02, float(boxes[name]["w"]))) * width for name in names)
+    # Standard sizes, so every player offers the matching quality: 1080 by 1920, 1440 by 2560 or 2160 by 3840.
+    out_w = next((tier for tier in (1080, 1440, 2160) if tier >= native * 0.9), MAX_WIDTH)
+    return out_w, out_w * 16 // 9
 
 
 def _crop(box, style=None, moves=None, name=None):
@@ -24,10 +35,11 @@ def _crop(box, style=None, moves=None, name=None):
 
 
 def _cover(width, height):
-    return f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+    return f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},setsar=1"
 
 
-def filtergraph(style, label="0:v", moves=None):
+def filtergraph(style, label="0:v", moves=None, size=(WIDTH, HEIGHT)):
+    WIDTH, HEIGHT = size
     boxes = style["boxes"]
     if style["layout"] == "split":
         top = round(HEIGHT * min(0.7, max(0.2, style["split"])) / 2) * 2
@@ -37,9 +49,9 @@ def filtergraph(style, label="0:v", moves=None):
         )
     if style["layout"] == "full":
         return (
-            f"[{label}]split=2[a][b];[a]{_cover(270, 480)},gblur=sigma=8,scale={WIDTH}:{HEIGHT},setsar=1[back];"
+            f"[{label}]split=2[a][b];[a]{_cover(270, 480)},gblur=sigma=8,scale={WIDTH}:{HEIGHT}:flags=bicubic,setsar=1[back];"
             f"[b]{_crop(boxes['full'], style, moves, 'full')},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:"
-            "force_divisible_by=2,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2"
+            "force_divisible_by=2:flags=lanczos,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2"
         )
     return f"[{label}]{_crop(boxes['fill'], style, moves, 'fill')},{_cover(WIDTH, HEIGHT)}"
 
@@ -65,7 +77,9 @@ def render(source, clip, style, words, target, progress):
     ranges = cuts.removed(words, length, style["cuts"], clip.get("restored") or [])
     segments = cuts.kept(ranges, length)
     duration = sum(end - start for start, end in segments)
-    has_audio = probe(source)["audio"] is not None
+    info = probe(source)
+    has_audio = info["audio"] is not None
+    size = output_size(style, info["width"], info["height"])
     target.parent.mkdir(parents=True, exist_ok=True)
     parts, video, audio = [], "0:v", "0:a" if has_audio else None
     high = voice.merge(clip.get("voice"), length) if has_audio else []
@@ -89,7 +103,7 @@ def render(source, clip, style, words, target, progress):
         parts.append(f"{joined}concat=n={len(segments)}:v=1:a={int(has_audio)}[cv]" + ("[ca]" if has_audio else ""))
         video, audio = "cv", "ca" if has_audio else None
     with tempfile.TemporaryDirectory() as folder:
-        graph = filtergraph(style, video, motion.shifted(clip.get("moves"), length, ranges))
+        graph = filtergraph(style, video, motion.shifted(clip.get("moves"), length, ranges), size)
         if style["captions"]["enabled"] and words:
             Path(folder, "captions.ass").write_text(ass(cuts.remap(words, ranges), style["captions"]), encoding="utf-8")
             graph += ",ass=captions.ass"
@@ -114,6 +128,6 @@ def render(source, clip, style, words, target, progress):
         sound_map = [] if mapped is None else ["-map", mapped if mapped == "0:a" else f"[{mapped}]"]
         run([*inputs, "-filter_complex", ";".join(parts), "-map", "[out]", *sound_map,
              "-threads", str(resources.threads()),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(target).resolve())],
+             "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-profile:v", "high", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(Path(target).resolve())],
             folder, duration, progress)

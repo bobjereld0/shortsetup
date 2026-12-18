@@ -213,7 +213,7 @@ def export(project_id, report):
         label = f"Exporting {index} of {len(clips)}"
         target = folder / clip_filename(index, clip)
         render.render(
-            store.project_dir(project_id) / "source.mp4", clip, clip["style"] or project["style"],
+            media.master(store.project_dir(project_id)), clip, clip["style"] or project["style"],
             words_for(project, clip), target, lambda value: report(label, value))
         _set_clip(project_id, clip["id"], file=str(target))
         old = Path(clip["file"]) if clip.get("file") else None

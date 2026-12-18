@@ -36,9 +36,12 @@ def download(url, folder, report):
             report("Downloading video", data.get("downloaded_bytes", 0) / total if total else None)
 
     options = {
-        "format": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
+        # The best picture and sound YouTube has, at any size. Normal colour is preferred over HDR, which looks washed out
+        # after editing, and VP9 over AV1 because every computer can decode it.
+        "format": "bv*[dynamic_range=?SDR]+ba/bv*+ba/b",
+        "format_sort": ["res", "fps", "vcodec:vp9", "acodec:opus"],
         "outtmpl": str(folder / "download.%(ext)s"),
-        "merge_output_format": "mp4",
+        "merge_output_format": "mkv",
         "noplaylist": True,
         "quiet": True,
         "noprogress": True,
@@ -54,15 +57,39 @@ def download(url, folder, report):
 
 
 def make_playable(source, target, report):
+    """Makes the copy the browser plays while editing. Returns True when it is a lower quality stand-in.
+
+    A video the browser already understands is copied as it is. Anything else becomes a smooth 1080p copy for editing,
+    and the exports are cut from the original file, so nothing is lost.
+    """
     info = probe(source)
-    video = ["-c:v", "copy"] if info["video"] == "h264" else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
-    audio = ["-c:a", "copy"] if info["audio"] == "aac" else ["-c:a", "aac", "-b:a", "160k"]
+    small = min(info["width"], info["height"]) <= 1080
+    same_video = info["video"] == "h264" and small
+    same_audio = info["audio"] in ("aac", None)
+    video = ["-c:v", "copy"] if same_video else [
+        "-vf", "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)':flags=lanczos",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+    audio = ["-c:a", "copy"] if same_audio else ["-c:a", "aac", "-b:a", "256k"]
     report("Preparing video for preview")
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
          "-threads", str(resources.threads()), *video, *audio, "-movflags", "+faststart", str(target)],
         check=True,
     )
+    return not (same_video and same_audio)
+
+
+def master(folder):
+    """The untouched original, when the editing copy is only a stand-in. Exports are made from this."""
+    for file in sorted(Path(folder).glob("download.*")):
+        if file.suffix != ".part":
+            return file
+    pointer = Path(folder) / "master.txt"
+    if pointer.is_file():
+        original = Path(pointer.read_text(encoding="utf-8").strip())
+        if original.is_file():
+            return original
+    return Path(folder) / "source.mp4"
 
 
 def fetch(source, folder, report):
@@ -75,7 +102,9 @@ def fetch(source, folder, report):
         if not raw.is_file():
             raise RuntimeError("Paste a video link or the full path of a video file")
         title = raw.stem
-    make_playable(raw, target, report)
-    if raw.parent == folder:
+    stand_in = make_playable(raw, target, report)
+    if raw.parent == folder and not stand_in:
         raw.unlink()
+    elif raw.parent != folder and stand_in:
+        (folder / "master.txt").write_text(str(raw.resolve()), encoding="utf-8")
     return target, title, meta
