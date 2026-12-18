@@ -67,12 +67,19 @@ function showAlerts(alerts) {
   if (first) banner.querySelector("span").textContent = first.text;
 }
 
+let reopened = null;
+
 async function tick() {
   try {
     const visible = document.visibilityState === "visible" && document.hasFocus() ? 1 : 0;
     const response = await fetch(`/api/pulse?after=${after}&visible=${visible}`);
     if (response.status === 401) return (location.href = "/login.html");
     const data = await response.json();
+    if (reopened !== null && data.reopen !== reopened) {
+      location.reload();
+      return;
+    }
+    reopened = data.reopen;
     busy = data.busy;
     showAlerts(data.alerts);
     if (after >= 0) data.events.forEach(handle);
@@ -95,6 +102,9 @@ export function startStatus(openSettings) {
     frame = 1 - frame;
     if (mode() === "busy") paint();
   }, 700);
+  window.addEventListener("pagehide", () => {
+    navigator.sendBeacon("/api/gone", new Blob(["{}"], { type: "application/json" }));
+  });
   setInterval(tick, 3000);
   tick();
 }

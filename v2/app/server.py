@@ -6,6 +6,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +16,8 @@ from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipe
 from .paths import WEB
 
 MAX_BODY = 5_000_000
+PRESENT = 70
+presence = {"heard": 0.0, "reopen": 0}
 LOCAL_PORT = 8756
 LAN_PORT = int(os.getenv("SHORTS_LAN_PORT", "8757"))
 COOKIE = "ss_session"
@@ -340,11 +343,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(error)})
 
     def pulse(self, query):
+        if not self.secure():
+            presence["heard"] = time.time()
         user = paths.user()
         after = int(query.get("after", ["-1"])[0])
         notify.seen(user, query.get("visible") == ["1"])
         alert = ai.alert()
-        return {"busy": any(jobs.status(pid)["busy"] for pid in store.project_ids()),
+        return {"reopen": presence["reopen"], "busy": any(jobs.status(pid)["busy"] for pid in store.project_ids()),
                 "latest": notify.latest(user), "events": notify.since(user, after) if after >= 0 else [],
                 "alerts": [alert] if alert else []}
 
@@ -364,6 +369,12 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
+            if path == "/api/gone" and not self.secure():
+                presence["heard"] = 0.0
+                return self.reply(200, {})
+            if path == "/api/reopen" and not self.secure():
+                presence["reopen"] += 1
+                return self.reply(200, {"open": time.time() - presence["heard"] > PRESENT})
             if path == "/api/login":
                 return self.login(body)
             if path == "/api/logout":

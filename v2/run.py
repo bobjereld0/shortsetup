@@ -1,11 +1,24 @@
 import os
 import shutil
+import json
 import subprocess
 import sys
+import urllib.request
 import webbrowser
 
 PORT = int(os.getenv("SHORTS_PORT", "8756"))
 RESTART = 42
+
+
+def show_existing(address):
+    request = urllib.request.Request(
+        f"{address}/api/reopen", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            if not json.load(response)["open"]:
+                webbrowser.open(address)
+    except (OSError, ValueError, KeyError):
+        webbrowser.open(address)
 
 
 def serve():
@@ -21,7 +34,7 @@ def serve():
     try:
         server = create(PORT)
     except OSError:
-        webbrowser.open(address)
+        show_existing(address)
         return 0
     updater.server = server
     try:
