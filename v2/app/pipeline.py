@@ -56,7 +56,8 @@ def prepare(project_id, report):
             title=title if first_time else p["title"],
             duration=info["duration"], width=info["width"], height=info["height"]))
     if not (folder / "transcript.json").exists():
-        segments = transcribe(video, store.settings()["whisper_model"], report)
+        segments = transcribe(
+            video, store.settings()["whisper_model"], report, store.load_project(project_id)["duration"])
         if not segments:
             raise RuntimeError("No speech was found in this video")
         store.write_json(folder / "transcript.json", segments)
