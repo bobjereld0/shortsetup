@@ -29,7 +29,7 @@ export function editorView(root, { go, render, update }) {
   if (resume !== null) video.addEventListener("loadedmetadata", () => (video.currentTime = clip.start + resume), { once: true });
   // The next clip loads quietly in the background so switching clips is quick.
   const ahead = clips[state.selected + 1];
-  const warm = ahead ? h("video", { src: `/media/${project.id}#t=${ahead.start}`, preload: "auto", muted: true }) : null;
+  const warm = ahead ? h("video", { src: `/media/${project.id}#t=${ahead.start}`, preload: "metadata", muted: true }) : null;
   const stage = h("div", { className: "stage" }, video);
   stage.style.setProperty("--ratio", project.width / project.height);
   const canvas = h("canvas", { width: OUT_W, height: OUT_H });

@@ -16,6 +16,7 @@ from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipe
 from .paths import WEB
 
 MAX_BODY = 5_000_000
+SLICE = 8_000_000
 PRESENT = 70
 presence = {"heard": 0.0, "reopen": 0}
 LOCAL_PORT = 8756
@@ -256,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                 start = max(0, size - int(match[2]))
             if start > end:
                 return self.reply(416, {"error": "Bad range"})
+            end = min(end, start + SLICE - 1)
             self.send_response(206)
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
@@ -459,7 +461,16 @@ class Handler(BaseHTTPRequestHandler):
         raise ValueError("Unknown request")
 
 
-class LanServer(ThreadingHTTPServer):
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
+
+class LanServer(QuietServer):
     def handle_error(self, request, client_address):
         # Browsers that do not trust the self-made certificate hang up during the handshake. That is expected.
         if not isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, TimeoutError)):
@@ -491,4 +502,4 @@ def stop_lan():
 def serve(port):
     global LOCAL_PORT
     LOCAL_PORT = port
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return QuietServer(("127.0.0.1", port), Handler)
