@@ -1,4 +1,5 @@
-import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock } from "./core.js";
+import { state, h, field, api, projectApi, keptClips, saveLater, flush, clock, toast } from "./core.js";
+import { boxesAt, createMove, moveBox, format, MIN_GLIDE } from "./motion.js";
 import { OUT_W, OUT_H, targetAspect, activeBoxes, fitStyle, maxWidth, sizeBox } from "./geometry.js";
 import { draw, groupWords, tidyWords } from "./preview.js";
 import { soundPanel, soundPlayer } from "./sound.js";
@@ -23,12 +24,18 @@ export function editorView(root, { go, render, update }) {
   };
 
   const video = h("video", { src: `/media/${project.id}#t=${clip.start}`, preload: "auto", playsInline: true });
+  const resume = state.resume;
+  state.resume = null;
+  if (resume !== null) video.addEventListener("loadedmetadata", () => (video.currentTime = clip.start + resume), { once: true });
+  // The next clip loads quietly in the background so switching clips is quick.
+  const ahead = clips[state.selected + 1];
+  const warm = ahead ? h("video", { src: `/media/${project.id}#t=${ahead.start}`, preload: "auto", muted: true }) : null;
   const stage = h("div", { className: "stage" }, video);
   stage.style.setProperty("--ratio", project.width / project.height);
   const canvas = h("canvas", { width: OUT_W, height: OUT_H });
   const context = canvas.getContext("2d");
 
-  function drag(element, onMove) {
+  function drag(element, onMove, done = save) {
     element.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -38,7 +45,7 @@ export function editorView(root, { go, render, update }) {
       element.onpointermove = (move) => onMove(start, move.clientX - origin.x, move.clientY - origin.y);
       element.onpointerup = element.onpointercancel = () => {
         element.onpointermove = null;
-        save();
+        done();
       };
     });
   }
@@ -156,23 +163,148 @@ export function editorView(root, { go, render, update }) {
   video.onpause = () => play.replaceChildren(icon("play"), "Play");
 
   const sounds = soundPlayer(clip, style);
-  const voice = state.step === "sound" ? voiceTimeline(clip, video, render) : null;
+  const edit = state.step === "sound";
+  const camera = { selected: edit && clip.moves?.some((m) => m.id === state.move) ? state.move : null, select: null };
+  const voice = edit ? voiceTimeline(clip, video, render, camera) : null;
   let frame;
+  let skipping = false;
+  const stopSkipping = () => {
+    skipping = false;
+    video.playbackRate = 1;
+    if (!voice) video.muted = false;
+  };
   const tick = () => {
     voice?.sync();
     if (!video.paused) {
       const now = video.currentTime - clip.start;
       const cut = clip.cuts.find(([from, to]) => now >= from && now < to);
-      if (cut) video.currentTime = clip.start + cut[1];
-      sounds(now);
+      if (cut && cut[1] - cut[0] <= 3) {
+        // A short cut is played through fast and muted. Jumping would make the video wait for data and look paused.
+        if (!skipping) {
+          skipping = true;
+          video.playbackRate = 16;
+        }
+        video.muted = true;
+      } else if (cut) {
+        video.currentTime = clip.start + cut[1];
+      } else {
+        if (skipping) stopSkipping();
+        sounds(now);
+      }
+    } else if (skipping) {
+      stopSkipping();
     }
     if (!video.paused && video.currentTime >= clip.end) video.pause();
+    stage.classList.toggle("playing", !video.paused);
     const elapsed = Math.max(0, video.currentTime - clip.start);
     if (document.activeElement !== scrub) scrub.value = elapsed;
     time.textContent = clock(elapsed);
-    draw(context, video, style(), clip.lines, elapsed);
+    draw(context, video, style(), clip.lines, elapsed, state.step === "framing" ? style().boxes : boxesAt(style(), clip.moves, elapsed));
     frame = requestAnimationFrame(tick);
   };
+
+  const length = clip.end - clip.start;
+  const saveMoves = () => saveLater(`moves-${clip.id}`, () => projectApi(`/clips/${clip.id}`, { moves: clip.moves }));
+  const selectedMove = () => (clip.moves || []).find((m) => m.id === camera.selected);
+
+  async function changeMoves(moves) {
+    await flush();
+    state.resume = Math.max(0, video.currentTime - clip.start);
+    state.project = await projectApi(`/clips/${clip.id}`, { moves });
+    render();
+  }
+
+  function buildGhosts() {
+    stage.querySelectorAll(".ghost").forEach((element) => element.remove());
+    const move = selectedMove();
+    if (!move) return;
+    Object.keys(move.pos).forEach((name, index) => {
+      const size = style().boxes[name];
+      const element = h("div", { className: `box ghost ${index ? "second" : ""}`, "data-name": name }, h("b", {}, `Camera: ${boxLabels[name]}`));
+      Object.assign(element.style, { width: `${size.w * 100}%`, height: `${size.h * 100}%` });
+      const place = () => Object.assign(element.style, { left: `${move.pos[name].x * 100}%`, top: `${move.pos[name].y * 100}%` });
+      const slide = (start, dx, dy) => {
+        const bounds = stage.getBoundingClientRect();
+        moveBox(style(), clip.moves, move, name, start.x + dx / bounds.width, start.y + dy / bounds.height);
+        place();
+      };
+      slide.begin = () => ({ ...move.pos[name] });
+      drag(element, slide, saveMoves);
+      place();
+      stage.append(element);
+    });
+  }
+
+  function select(id) {
+    const move = (clip.moves || []).find((m) => m.id === id);
+    camera.selected = move ? id : null;
+    state.move = camera.selected;
+    if (move) {
+      video.pause();
+      // Show the picture after the move, which is the picture the person is adjusting.
+      video.currentTime = clip.start + Math.min(length, move.end + 0.05);
+    }
+    voice?.mark(camera.selected);
+    buildGhosts();
+    cameraList();
+  }
+  camera.select = select;
+
+  const moveList = h("div", { className: "sounds" });
+  function cameraList() {
+    const moves = clip.moves || [];
+    moveList.replaceChildren(...moves.map((move) => {
+      const row = h("div", { className: `row spread move-row ${move.id === camera.selected ? "on" : ""}` },
+        h("button", { className: "quiet", onclick: () => select(move.id) }, `${move.ai ? "AI " : ""}${format(move)}`));
+      const tools = h("div", { className: "row" });
+      if (move.kind === "glide") {
+        const seconds = h("input", { type: "number", min: MIN_GLIDE, max: 10, step: 0.1, value: (move.end - move.at).toFixed(1), title: "Seconds the pan takes" });
+        seconds.onchange = () => {
+          move.end = Math.round(Math.min(length, move.at + Math.max(MIN_GLIDE, Number(seconds.value) || 1)) * 100) / 100;
+          changeMoves(moves);
+        };
+        tools.append(seconds, h("span", { className: "dim" }, "s"));
+      }
+      tools.append(h("button", { title: "Remove", onclick: () => changeMoves(moves.filter((m) => m.id !== move.id)) }, icon("close")));
+      row.append(tools);
+      return row;
+    }));
+  }
+
+  async function add(kind) {
+    const moves = clip.moves || [];
+    const move = createMove(style(), moves, kind, Math.max(0, video.currentTime - clip.start), length);
+    if (!move) return toast("There is no room for another move here. Move the playhead earlier.");
+    state.move = move.id;
+    state.resume = move.end + 0.05;
+    await flush();
+    state.project = await projectApi(`/clips/${clip.id}`, { moves: [...moves, move].sort((a, b) => a.at - b.at) });
+    render();
+  }
+
+  async function askAi(targets) {
+    const replacing = targets.some((c) => c.moves?.length);
+    if (replacing && !confirm("The AI will replace the camera moves on these clips. Sounds you added yourself stay. Continue?")) return;
+    await flush();
+    update(await projectApi("/ai-edit", { clips: targets.length === clips.length && clips.length > 1 ? null : targets.map((c) => c.id) }));
+  }
+
+  function cameraSection() {
+    const busy = project.job.busy;
+    cameraList();
+    return h("section", {},
+      h("h2", {}, "Camera"),
+      h("p", { className: "dim" }, "Pan glides the frame smoothly to a new spot. Snap jumps to it. Put the playhead where it should start, add one, then drag the dashed box on the video to where the camera should end up."),
+      h("div", { className: "row" },
+        h("button", { onclick: () => add("glide") }, "Add pan"),
+        h("button", { onclick: () => add("snap") }, "Add snap"),
+        clip.moves?.length ? h("button", { className: "quiet danger", onclick: () => confirm("Remove all camera moves from this clip?") && changeMoves([]) }, "Clear") : null),
+      moveList,
+      h("div", { className: "ai-edit" },
+        h("button", { className: "primary", disabled: busy, onclick: () => askAi([clip]) }, icon("wand"), "AI edit this clip"),
+        clips.length > 1 ? h("button", { disabled: busy, onclick: () => askAi(clips) }, icon("wand"), `AI edit all ${clips.length} clips`) : null),
+      h("p", { className: "dim" }, "The AI looks at the picture and what is said, then adds camera moves and a few sounds. Change anything it does."));
+  }
 
   function scopeControls() {
     const own = h("input", { type: "checkbox", checked: !!clip.style });
@@ -289,15 +421,16 @@ export function editorView(root, { go, render, update }) {
         h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
         scopeControls()),
       h("section", {}, h("h2", {}, "Fix words"), h("div", { className: "lines" }, lines)),
-      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("sound") }, "Next: cuts and sounds", icon("arrow"))),
+      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("sound") }, "Next: edit", icon("arrow"))),
     ];
   }
 
   const contents = () => {
     if (state.step === "framing") return framingPanel();
     if (state.step === "captions") return captionPanel();
-    return soundPanel({ clip, style, save, go, render, time: () => Math.max(0, video.currentTime - clip.start),
+    const sound = soundPanel({ clip, style, save, go, render, time: () => Math.max(0, video.currentTime - clip.start),
       seek: (value) => (video.currentTime = clip.start + value), scope: scopeControls });
+    return [cameraSection(), ...sound];
   };
   const panel = h("aside", { className: "panel" }, contents());
   const strip = h("div", { className: "strip" }, clips.map((other, index) => h("button", {
@@ -314,6 +447,7 @@ export function editorView(root, { go, render, update }) {
     canvas,
     panel));
   buildBoxes();
+  buildGhosts();
   tick();
 
   const keys = (event) => {
@@ -329,6 +463,10 @@ export function editorView(root, { go, render, update }) {
   return () => {
     cancelAnimationFrame(frame);
     video.pause();
+    if (warm) {
+      warm.removeAttribute("src");
+      warm.load();
+    }
     voice?.stop();
     document.removeEventListener("keydown", keys);
   };

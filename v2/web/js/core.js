@@ -1,4 +1,7 @@
-export const state = { home: null, project: null, step: "source", selected: 0 };
+export const state = { home: null, project: null, step: "source", selected: 0, move: null, resume: null, inflight: 0 };
+
+// 0 to 1 shown as 00.00%, so the width never jumps around while it counts up.
+export const percent = (fraction) => `${(Math.min(1, Math.max(0, fraction)) * 100).toFixed(2).padStart(5, "0")}%`;
 
 export function h(tag, props = {}, ...children) {
   const element = document.createElement(tag);

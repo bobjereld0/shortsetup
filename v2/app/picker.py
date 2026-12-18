@@ -60,6 +60,8 @@ def find(segments, needed, minimum, maximum, taken, report, round_number=0):
     """Asks the AI for moments. Later rounds ask for more and accept slightly shorter clips."""
     found = []
     chunks = list(_chunks(segments))
+    if not chunks:
+        return found
     per_chunk = max(3, -(-needed * (2 + round_number * 2) // len(chunks)))
     floor = max(0.4, 0.7 - 0.15 * round_number)
     for index, chunk in enumerate(chunks):

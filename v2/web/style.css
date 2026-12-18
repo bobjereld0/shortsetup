@@ -223,3 +223,35 @@ dialog ol { margin: 0; padding-left: 18px; color: var(--dim); display: grid; gap
 .login { max-width: 420px; margin: 8vh auto; padding: 0 20px; display: grid; gap: 16px; }
 .login .form { gap: 12px; }
 .login .form > button { justify-self: stretch; }
+
+.percent { min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
+.pad { padding: 0 18px 10px; }
+dialog.wide { width: min(860px, 94vw); }
+.console { margin: 0 18px 12px; height: min(60vh, 520px); overflow: auto; padding: 10px 12px; background: #0c0c0b; border: 1px solid var(--line); border-radius: var(--radius); font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+button.danger { color: var(--bad); }
+
+.box.ghost { border-style: dashed; border-color: var(--good); background: #79c97d1f; }
+.box.ghost b { background: var(--good); }
+.stage.playing .ghost { opacity: 0.3; pointer-events: none; }
+.timeline .move { z-index: 1; }
+.timeline .move.snap { width: 3px !important; margin-left: -1px; background: var(--second); }
+.timeline .move.pan { background: #5cc8ff33; border-inline: 2px solid var(--second); min-width: 4px; }
+.timeline .move.on { outline: 2px solid var(--good); outline-offset: -2px; }
+.timeline .move.snap.on { background: var(--good); }
+.move-row { border: 1px solid transparent; border-radius: var(--radius); padding-left: 2px; }
+.move-row.on { border-color: var(--good); background: #79c97d14; }
+.move-row input { width: 64px; min-height: 28px; padding: 2px 6px; }
+.move-row button { min-height: 28px; }
+.ai-edit { display: grid; gap: 8px; }
+
+.people { display: grid; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.people .row { align-items: flex-end; }
+.people .field { flex: 1 1 320px; }
+.publish-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); align-items: start; }
+.publish-card { min-width: 0; }
+.publish-card .body { min-width: 0; }
+.publish-card .field, .publish-card .field > * { min-width: 0; }
+.publish-card input:not([type=checkbox]), .publish-card textarea { width: 100%; max-width: 100%; }
+.publish-card textarea { min-height: 150px; max-height: 360px; overflow-y: auto; resize: vertical; overflow-wrap: anywhere; white-space: pre-wrap; }
+.publish-card a { overflow-wrap: anywhere; }
+.thumbnail input { text-overflow: ellipsis; }

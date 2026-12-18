@@ -32,7 +32,7 @@ function postCard(clip, index, update) {
   const name = clip.file?.split(/[\\/]/).pop();
 
   return h("article", { className: "card publish-card" }, h("div", { className: "body" },
-    h("h3", {}, `${index + 1}. ${clip.title}`),
+    h("h3", {}, `${index + 1}. ${clip.post?.title || clip.title}`),
     name ? h("div", { className: "file" },
       h("span", { className: "dim", title: clip.file }, name),
       h("button", { onclick: () => api(`library/${state.project.id}/show`, { name }) }, icon("folder"), "Show in folder"))
@@ -41,8 +41,11 @@ function postCard(clip, index, update) {
     clip.thumb_note ? h("div", { className: "danger" }, clip.thumb_note) : null,
     clip.post ? [
       field("Title", edit(h("input", { value: clip.post.title, maxLength: 100 }), "title")),
-      field("Description and hashtags", edit(h("textarea", { rows: 5, value: clip.post.description }), "description")),
+      field("Description and hashtags", edit(h("textarea", { rows: 7, value: clip.post.description }), "description")),
     ] : null,
+    clip.url && (clip.post_dirty || clip.post_unknown) ? h("p", { className: "danger" },
+      clip.post_dirty ? "The title or description changed after this was uploaded. YouTube still has the old text."
+        : "This was uploaded before the app tracked what YouTube has. Update it to be sure it matches.") : null,
     clip.url ? h("a", { href: clip.url, target: "_blank", rel: "noreferrer" }, clip.url)
       : h("label", { className: "check" }, include, "Include when publishing")));
 }
@@ -96,6 +99,18 @@ export function publishView(root, { update, go }) {
   };
 
   const ready = clips.every((c) => c.file && c.post);
+  const stale = clips.filter((c) => c.url && (c.post_dirty || c.post_unknown));
+
+  const people = h("input", { value: (state.project.people || []).join(", "), placeholder: "e.g. Jynxzi, Kai Cenat", maxLength: 200 });
+  people.onchange = async () => update(await projectApi("/people", { people: people.value.split(",") }));
+  const rewrite = async () => {
+    if (!confirm("Write new titles and descriptions for every clip? This replaces the ones now, including anything you edited.")) return;
+    await act("rewrite-posts");
+  };
+  const refresh = async () => {
+    if (!confirm(`Change the title and description of ${stale.length} video(s) already on ${channel}?`)) return;
+    await act("update-posts", { clips: stale.map((c) => c.id), account: options.account });
+  };
 
   const page = h("div", { className: "page" });
   root.append(page);
@@ -106,7 +121,12 @@ export function publishView(root, { update, go }) {
         state.home.settings.user.owner ? h("button", { onclick: () => projectApi("/reveal", {}) }, "Open folder") : null,
         h("button", { onclick: () => go("library") }, "Manage storage"),
         h("button", { className: ready ? "" : "primary", disabled: busy, onclick: exportAll }, "Export all"))),
-    h("div", { className: "cards" }, clips.map((clip, index) => postCard(clip, index, update))),
+    h("section", { className: "people" },
+      h("div", { className: "row" },
+        field("Streamers and people in these videos (used in descriptions and hashtags)", people),
+        h("button", { disabled: busy || !clips.some((c) => c.post), onclick: rewrite }, "Rewrite titles and descriptions")),
+      h("p", { className: "dim" }, "Names are found automatically from the video. Fix them here, then rewrite.")),
+    h("div", { className: "cards publish-cards" }, clips.map((clip, index) => postCard(clip, index, update))),
     h("section", { className: "youtube" },
       h("h2", {}, "YouTube"),
       accounts.length ? [
@@ -118,5 +138,6 @@ export function publishView(root, { update, go }) {
         h("label", { className: "check" }, later, "Schedule for this time (goes public then)"),
         h("label", { className: "check" }, kids, "These videos are made for kids"),
         h("button", { className: "primary", disabled: busy || !ready || !channel, onclick: publish }, channel ? `Publish to ${channel}` : "Choose a channel first"),
+        stale.length ? h("button", { disabled: busy || !channel, onclick: refresh }, `Update ${stale.length} published video${stale.length > 1 ? "s" : ""} on YouTube`) : null,
       ] : h("p", { className: "dim" }, "Connect a channel in Settings to publish from here.")));
 }

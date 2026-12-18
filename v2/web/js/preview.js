@@ -97,11 +97,10 @@ function drawCaption(context, words, style, time) {
   });
 }
 
-export function draw(context, video, style, words, time) {
+export function draw(context, video, style, words, time, boxes = style.boxes) {
   context.fillStyle = "#000";
   context.fillRect(0, 0, OUT_W, OUT_H);
   if (!video.videoWidth) return;
-  const { boxes } = style;
   if (style.layout === "split") {
     const top = topHeight(style);
     place(context, video, boxes.top, 0, 0, OUT_W, top, "cover");

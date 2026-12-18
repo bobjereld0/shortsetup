@@ -12,13 +12,15 @@
   <button id="home" class="brand">Shorts Studio</button>
   <nav id="steps"></nav>
   <button id="update" class="primary" hidden>Update available</button>
+  <button id="open-terminal" hidden>Terminal</button>
   <button id="open-library">Storage</button>
   <button id="open-settings">Settings</button>
 </header>
 <div id="alert" hidden><span></span><button>Open settings</button></div>
-<div id="job" hidden><span></span><progress max="1"></progress><button hidden>Retry</button></div>
+<div id="job" hidden><span></span><progress max="1"></progress><b class="percent"></b><button hidden>Retry</button></div>
 <main id="view"></main>
 <dialog id="settings"></dialog>
+<dialog id="terminal" class="wide"></dialog>
 <div id="toast" hidden></div>
 <script type="module" src="/js/main.js"></script>
 </body>

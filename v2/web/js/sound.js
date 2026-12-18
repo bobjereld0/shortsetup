@@ -6,18 +6,6 @@ function starts(clip, style) {
   const moments = [];
   if (!style.sfx.enabled) return moments;
   if (style.sfx.intro) moments.push([style.sfx.intro, 0.01]);
-  if (style.sfx.transition) {
-    let last = -10;
-    let removed = 0;
-    for (const [from, to] of clip.cuts) {
-      const output = from - removed;
-      removed += to - from;
-      if (from > 0 && to < clip.end - clip.start && output - last >= 1.5) {
-        moments.push([style.sfx.transition, to]);
-        last = output;
-      }
-    }
-  }
   return moments.concat((clip.sounds || []).map((s) => [s.id, s.at]));
 }
 
@@ -105,10 +93,9 @@ export function soundPanel({ clip, style, save, go, render, time, seek, scope })
 
     let chosen = "";
     const soundControls = !catalog ? [h("button", { onclick: download }, "Download sound effects")] : [
-      field("On every cut", picker(sfx.transition, choose("transition"), "No sound")),
       field("At the start", picker(sfx.intro, choose("intro"), "No sound")),
       field("Volume", volume),
-      field("Add a sound where the video is paused", picker("", (value) => (chosen = value), "Choose a sound")),
+      field("Add a sound at the playhead", picker("", (value) => (chosen = value), "Choose a sound")),
       h("button", { onclick: () => chosen && changeClip({ sounds: [...(clip.sounds || []), { id: chosen, at: Math.round(time() * 100) / 100 }] }) }, "Add here"),
       h("div", { className: "sounds" }, (clip.sounds || []).map((sound, index) => h("div", { className: "row spread" },
         h("span", {}, `${clock(sound.at)} ${catalog.find((s) => s.id === sound.id)?.name ?? sound.id}`),
@@ -128,6 +115,7 @@ export function soundPanel({ clip, style, save, go, render, time, seek, scope })
       h("section", {},
         h("h2", {}, "Sound effects"),
         h("label", { className: "check" }, effects, "Add sound effects"),
+        h("p", { className: "dim" }, "Cuts stay silent. Use sounds for moments: a reaction, a reveal, a punchline. The AI edit button picks some for you."),
         ...soundControls,
         scope()),
       h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("publish") }, "Next: export and publish")));

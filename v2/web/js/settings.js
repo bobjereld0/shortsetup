@@ -1,4 +1,4 @@
-import { state, h, field, api, toast } from "./core.js";
+import { state, h, field, api, toast, percent } from "./core.js";
 import { installUpdate } from "./update.js";
 import { notificationsAvailable } from "./status.js";
 
@@ -149,9 +149,9 @@ function performanceSection(settings) {
   const speed = h("select", {}, [["base", "Fast"], ["small", "Balanced"], ["medium", "Accurate, slow"]].map(([v, l]) => h("option", { value: v }, l)));
   speed.value = settings.whisper_model;
   speed.onchange = async () => (state.home.settings = await api("settings", { whisper_model: speed.value }));
-  const output = h("span", {}, `${limits.percent}%`);
+  const output = h("span", {}, percent(limits.percent / 100));
   const slider = h("input", { type: "range", min: 30, max: 100, step: 5, value: limits.percent });
-  slider.oninput = () => (output.textContent = `${slider.value}%`);
+  slider.oninput = () => (output.textContent = percent(slider.value / 100));
   slider.onchange = async () => (state.home.settings = await api("settings", { cpu_percent: Number(slider.value) }));
   return h("section", {},
     h("h2", {}, "Performance"),

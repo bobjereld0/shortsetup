@@ -1,4 +1,4 @@
-import { state, h, api, projectApi, keptClips, flush, toast } from "./core.js";
+import { state, h, api, projectApi, keptClips, flush, toast, percent } from "./core.js";
 import { icon } from "./icons.js";
 import { sourceView } from "./source.js";
 import { reviewView } from "./review.js";
@@ -8,9 +8,10 @@ import { openSettings } from "./settings.js";
 import { libraryView } from "./library.js";
 import { installUpdate } from "./update.js";
 import { startStatus } from "./status.js";
+import { openTerminal } from "./terminal.js";
 
 const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
-const labels = { source: "Video", clips: "Clips", framing: "Framing", captions: "Captions", sound: "Sound", publish: "Publish" };
+const labels = { source: "Video", clips: "Clips", framing: "Framing", captions: "Captions", sound: "Edit", publish: "Publish" };
 let cleanup = null;
 let timer = null;
 let shown = "";
@@ -20,8 +21,8 @@ const unlocked = (step) => step === "source" || (state.project?.ready && (step =
 function signature() {
   const project = state.project;
   if (!project) return "";
-  const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0, c.thumb?.version, c.thumb_note]);
-  return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, clips]);
+  const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0, c.thumb?.version, c.thumb_note, c.moves, c.sounds, c.post?.title, c.post_dirty]);
+  return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, project.note, clips]);
 }
 
 function jobBar() {
@@ -33,8 +34,13 @@ function jobBar() {
   bar.querySelector("span").textContent = job.error || job.label;
   const progress = bar.querySelector("progress");
   progress.hidden = !job.busy;
+  const readout = bar.querySelector(".percent");
+  readout.hidden = !job.busy || job.progress === null;
   if (job.progress === null) progress.removeAttribute("value");
-  else progress.value = job.progress;
+  else {
+    progress.value = job.progress;
+    readout.textContent = percent(job.progress);
+  }
   bar.querySelector("button").hidden = !job.error || state.step === "publish";
 }
 
@@ -73,10 +79,17 @@ export async function open(id) {
 }
 
 export function update(project) {
+  // While a keep or skip is still on its way to the server, an older answer must not undo what the person just did.
+  if (state.inflight) return poll();
   state.project = project;
   if (signature() !== shown) {
     if (state.step === "source" && project.ready) state.step = "clips";
-    render();
+    // The clips page patches itself so the videos keep playing and stay loaded.
+    if (state.step === "clips" && cleanup?.patch?.(project)) {
+      shown = signature();
+      jobBar();
+      poll();
+    } else render();
   } else {
     jobBar();
     poll();
@@ -100,6 +113,8 @@ function poll() {
 document.getElementById("open-library").prepend(icon("storage"));
 document.getElementById("open-settings").prepend(icon("settings"));
 document.getElementById("home").onclick = () => go("source");
+document.getElementById("open-terminal").prepend(icon("terminal"));
+document.getElementById("open-terminal").onclick = openTerminal;
 document.getElementById("open-library").onclick = () => go("library");
 document.getElementById("open-settings").onclick = () => openSettings(render);
 document.querySelector("#job button").onclick = async () => update(await projectApi("/retry", {}));
@@ -107,6 +122,7 @@ window.addEventListener("unhandledrejection", (event) => toast(event.reason.mess
 
 state.home = await api("home");
 render();
+document.getElementById("open-terminal").hidden = !state.home.settings.user.owner;
 const updateButton = document.getElementById("update");
 if (state.home.settings.user.owner) api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
 updateButton.onclick = () => installUpdate(updateButton);

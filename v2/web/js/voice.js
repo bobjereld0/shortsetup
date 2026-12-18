@@ -1,9 +1,10 @@
 import { state, h, projectApi, flush, clock } from "./core.js";
 import { icon } from "./icons.js";
+import { format } from "./motion.js";
 
 let armed = false;
 
-export function voiceTimeline(clip, video, render) {
+export function voiceTimeline(clip, video, render, camera = {}) {
   const length = clip.end - clip.start;
   const ranges = clip.voice || [];
   const percent = (seconds) => `${(seconds / length) * 100}%`;
@@ -23,6 +24,14 @@ export function voiceTimeline(clip, video, render) {
     return element;
   };
 
+  const marks = (clip.moves || []).map((move) => {
+    const element = block(`move ${move.kind === "snap" ? "snap" : "pan"} ${camera.selected === move.id ? "on" : ""}`, move.at, move.kind === "snap" ? move.at : move.end);
+    element.title = format(move);
+    element.dataset.id = move.id;
+    element.onpointerdown = (event) => event.stopPropagation();
+    element.onclick = () => camera.select?.(move.id);
+    return element;
+  });
   const head = h("div", { className: "head" });
   const timeline = h("div", { className: `timeline ${armed ? "armed" : ""}` },
     clip.cuts.map(([from, to]) => block("cut", from, to)),
@@ -32,6 +41,7 @@ export function voiceTimeline(clip, video, render) {
       remove.onclick = () => save(ranges.filter((_, i) => i !== index));
       return block("high", from, to, remove);
     }),
+    marks,
     head);
 
   const at = (event) => {
@@ -74,6 +84,7 @@ export function voiceTimeline(clip, video, render) {
 
   return {
     element,
+    mark: (id) => marks.forEach((m) => m.classList.toggle("on", m.dataset.id === id)),
     stop: () => {
       audio.pause();
       video.muted = false;

@@ -8,7 +8,7 @@ Turns a long video into vertical shorts on your own PC.
 irm "https://raw.githubusercontent.com/bobjereld0/shortsetup/v2/v2/install.ps1" | iex
 ```
 
-Then double-click **Shorts Studio.bat** in Documents. When the repository changes, an **Update available** button appears in the app.
+Then double-click **Shorts Studio** (the `.vbs` file) in Documents. It opens without a black window. The **Terminal** button in the app shows what the console would have printed, and its **Quit app** button closes the program. When the repository changes, an **Update available** button appears in the app.
 
 ## Install (Linux)
 
