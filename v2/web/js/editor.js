@@ -5,6 +5,7 @@ import { draw, groupWords, tidyWords } from "./preview.js";
 import { soundPanel, soundPlayer } from "./sound.js";
 import { icon } from "./icons.js";
 import { voiceTimeline } from "./voice.js";
+import { trimBar } from "./trim.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
@@ -80,18 +81,15 @@ export function editorView(root, { go, render, update }) {
     });
   }
 
-  async function retime(edge, amount) {
-    await flush();
-    update(await projectApi(`/clips/${clip.id}`, { [edge]: clip[edge] + amount }));
-  }
-
-  const trim = (edge, label) => h("div", { className: "trimmer" },
-    h("span", {}, label),
-    h("div", { className: "group" }, [-2, -0.5, 0.5, 2].map((amount) =>
-      h("button", { onclick: () => retime(edge, amount) }, `${amount > 0 ? "+" : ""}${amount}s`))));
-  const lengthControls = h("div", { className: "trim" },
-    h("strong", { title: `${clock(clip.start)} to ${clock(clip.end)}` }, `Length ${(clip.end - clip.start).toFixed(1)}s`),
-    trim("start", "Start"), trim("end", "End"));
+  const trim = trimBar({
+    clip, project, video,
+    commit: async (start, end) => {
+      const playhead = video.currentTime;
+      await flush();
+      state.resume = Math.min(end - start, Math.max(0, playhead - start));
+      update(await projectApi(`/clips/${clip.id}`, { start, end }));
+    },
+  });
 
   function buildBoxes() {
     stage.querySelectorAll(".box").forEach((element) => element.remove());
@@ -199,6 +197,7 @@ export function editorView(root, { go, render, update }) {
     const elapsed = Math.max(0, video.currentTime - clip.start);
     if (document.activeElement !== scrub) scrub.value = elapsed;
     time.textContent = clock(elapsed);
+    trim.sync(video.currentTime);
     draw(context, video, style(), clip.lines, elapsed, state.step === "framing" ? style().boxes : boxesAt(style(), clip.moves, elapsed));
     frame = requestAnimationFrame(tick);
   };
@@ -314,7 +313,7 @@ export function editorView(root, { go, render, update }) {
       await projectApi(`/clips/${clip.id}`, { style: clip.style });
       render();
     };
-    return h("label", { className: "check" }, own, "Different settings for this clip only");
+    return h("label", { className: "check scope", title: "Give this clip its own framing, captions and sound settings" }, own, "This clip only");
   }
 
   function presetControls() {
@@ -370,7 +369,7 @@ export function editorView(root, { go, render, update }) {
         style().layout === "split" ? field("Height of top part", split) : "",
         h("p", { className: "dim" }, "Drag a box to move it. Scroll over it or drag its corner to resize."),
         ...sizeControls(),
-        scopeControls()),
+        ),
       h("section", {}, ...presetControls()),
       h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("captions") }, "Next: captions", icon("arrow"))),
     ];
@@ -418,8 +417,7 @@ export function editorView(root, { go, render, update }) {
           field("Text color", bind(h("input", { type: "color", value: captions.color }), "color")),
           field("Spoken word color", bind(h("input", { type: "color", value: captions.highlight }), "highlight"))),
         h("label", { className: "check" }, bind(h("input", { type: "checkbox", checked: captions.uppercase }), "uppercase", (e) => e.checked), "All capitals"),
-        h("p", { className: "dim" }, "Drag up or down on the preview to place captions."),
-        scopeControls()),
+        h("p", { className: "dim" }, "Drag up or down on the preview to place captions.")),
       h("section", {}, h("h2", {}, "Fix words"), h("div", { className: "lines" }, lines)),
       h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("sound") }, "Next: edit", icon("arrow"))),
     ];
@@ -429,7 +427,7 @@ export function editorView(root, { go, render, update }) {
     if (state.step === "framing") return framingPanel();
     if (state.step === "captions") return captionPanel();
     const sound = soundPanel({ clip, style, save, go, render, time: () => Math.max(0, video.currentTime - clip.start),
-      seek: (value) => (video.currentTime = clip.start + value), scope: scopeControls });
+      seek: (value) => (video.currentTime = clip.start + value) });
     return [cameraSection(), ...sound];
   };
   const panel = h("aside", { className: "panel" }, contents());
@@ -442,8 +440,8 @@ export function editorView(root, { go, render, update }) {
     },
   }, h("span", {}, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`))));
 
-  root.append(strip, h("div", { className: "editor" },
-    h("div", { className: "work" }, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", lengthControls),
+  root.append(h("div", { className: "clipbar" }, strip, scopeControls()), h("div", { className: "editor" },
+    h("div", { className: "work" }, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", trim.element),
     canvas,
     panel));
   buildBoxes();
@@ -453,8 +451,13 @@ export function editorView(root, { go, render, update }) {
   const keys = (event) => {
     if (event.target.closest("input, textarea, select, button, dialog")) return;
     if (event.code === "Space") play.click();
-    else if (event.code === "ArrowLeft") video.currentTime = Math.max(clip.start, video.currentTime - 1);
-    else if (event.code === "ArrowRight") video.currentTime = Math.min(clip.end, video.currentTime + 1);
+    else if (event.code === "ArrowLeft") video.currentTime = Math.max(clip.start, video.currentTime - (event.shiftKey ? 5 : 1));
+    else if (event.code === "ArrowRight") video.currentTime = Math.min(clip.end, video.currentTime + (event.shiftKey ? 5 : 1));
+    else if (event.key === "," || event.key === ".") {
+      video.pause();
+      video.currentTime = Math.min(clip.end, Math.max(clip.start, video.currentTime + (event.key === "." ? 1 : -1) / 30));
+    } else if (event.key === "i" || event.key === "I") trim.setStart();
+    else if (event.key === "o" || event.key === "O") trim.setEnd();
     else return;
     event.preventDefault();
   };

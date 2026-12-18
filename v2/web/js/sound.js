@@ -34,7 +34,7 @@ function picker(value, onChange, none) {
   return select;
 }
 
-export function soundPanel({ clip, style, save, go, render, time, seek, scope }) {
+export function soundPanel({ clip, style, save, go, render, time, seek }) {
   const holder = h("div", {});
 
   const refresh = async () => {
@@ -116,8 +116,7 @@ export function soundPanel({ clip, style, save, go, render, time, seek, scope })
         h("h2", {}, "Sound effects"),
         h("label", { className: "check" }, effects, "Add sound effects"),
         h("p", { className: "dim" }, "Cuts stay silent. Use sounds for moments: a reaction, a reveal, a punchline. The AI edit button picks some for you."),
-        ...soundControls,
-        scope()),
+        ...soundControls),
       h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("publish") }, "Next: export and publish")));
   }
 
