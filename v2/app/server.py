@@ -46,6 +46,7 @@ def public_settings():
         "share_keys": config["share_keys"] if owner else None,
         "whisper_model": config["whisper_model"],
         "auto_start": bool(config["auto_start"]),
+        "stale": updater.stale(),
         "has_client": bool(youtube.client()),
         "client_bundled": youtube.bundled() is not None and not config["youtube_client"],
         "accounts": youtube.accounts(),
@@ -468,6 +469,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "update"]:
             self.owner_only()
             return updater.apply()
+        if parts == ["api", "restart"]:
+            self.owner_only()
+            return updater.restart()
         if parts == ["api", "quit"]:
             self.owner_only()
             return updater.quit()

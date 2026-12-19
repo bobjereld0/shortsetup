@@ -16,3 +16,12 @@ export async function installUpdate(button) {
     throw error;
   }
 }
+
+export async function restartApp(button) {
+  await flush();
+  button.disabled = true;
+  button.textContent = "Restarting...";
+  await api("restart", {});
+  const wait = () => setTimeout(() => fetch("/api/home").then(() => location.reload()).catch(wait), 2500);
+  wait();
+}

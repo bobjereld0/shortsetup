@@ -60,6 +60,25 @@ def apply():
     return {"restarting": True}
 
 
+def _fingerprint():
+    files = [*ROOT.glob("app/*.py"), ROOT / "run.py"]
+    return max((f.stat().st_mtime for f in files if f.exists()), default=0)
+
+
+STARTED = _fingerprint()
+
+
+def stale():
+    return _fingerprint() != STARTED
+
+
+def restart():
+    global restart_requested
+    restart_requested = True
+    threading.Timer(0.5, server.shutdown).start()
+    return {"restarting": True}
+
+
 def quit():
     """Stops the app. There is no console window to close any more."""
     global restart_requested

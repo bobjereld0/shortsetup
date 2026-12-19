@@ -6,7 +6,7 @@ import { editorView } from "./editor.js";
 import { publishView } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { libraryView } from "./library.js";
-import { installUpdate } from "./update.js";
+import { installUpdate, restartApp } from "./update.js";
 import { startStatus } from "./status.js";
 import { openTerminal } from "./terminal.js";
 
@@ -124,7 +124,13 @@ state.home = await api("home");
 render();
 document.getElementById("open-terminal").hidden = !state.home.settings.user.owner;
 const updateButton = document.getElementById("update");
-if (state.home.settings.user.owner) api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
-updateButton.onclick = () => installUpdate(updateButton);
+if (state.home.settings.stale) {
+  updateButton.hidden = false;
+  updateButton.textContent = "Restart to finish update";
+  updateButton.onclick = () => restartApp(updateButton);
+} else {
+  if (state.home.settings.user.owner) api("update").then((result) => (updateButton.hidden = !result.available)).catch(() => {});
+  updateButton.onclick = () => installUpdate(updateButton);
+}
 startStatus(() => openSettings(render));
 if (!state.home.settings.has_keys) openSettings(render);
