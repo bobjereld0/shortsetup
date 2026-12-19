@@ -6,9 +6,13 @@ const ALL = "all";
 
 function ago(seconds) {
   if (!seconds) return "";
-  const days = Math.round((seconds * 1000 - Date.now()) / 86400000);
-  if (days === 0) return "Today";
-  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(days, "day");
+  const when = new Date(seconds * 1000);
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((midnight(new Date()) - midnight(when)) / 86400000);
+  const date = when.toLocaleDateString(undefined, { month: "short", day: "numeric", year: when.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  if (days <= 0) return `${date} (today)`;
+  if (days === 1) return `${date} (yesterday)`;
+  return `${date} (${days} days ago)`;
 }
 
 const initials = (name) => name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -112,7 +116,7 @@ export function peopleSection({ use }) {
     if (editing) return;
     if (selected === ALL) {
       const items = data.people.flatMap((p) => p.videos.map((v) => ({ owner: p, video: v })))
-        .sort((a, b) => Number(b.video.new) - Number(a.video.new) || (b.video.date || 0) - (a.video.date || 0));
+        .sort((a, b) => (b.video.date || 0) - (a.video.date || 0));
       rail.append(...(items.length
         ? items.map(({ owner, video }) => card(owner, video, owner.name))
         : [h("p", { className: "dim empty" }, data.people.length ? (data.refreshing ? "Checking their channels..." : "No videos found yet.") : "Add a streamer or creator and their videos and past streams show up here. A ! appears over their name when they post something you have not seen.")]));
@@ -130,7 +134,7 @@ export function peopleSection({ use }) {
     const owner = person();
     if (!owner) {
       stage.append(h("div", { className: "row spread" },
-        h("span", { className: "dim" }, data.refreshing ? "Checking for new videos..." : "Everything from the people you follow. Unseen videos come first."),
+        h("span", { className: "dim" }, data.refreshing ? "Checking for new videos..." : "Everything from the people you follow, newest first."),
         data.people.length ? h("div", { className: "row" },
           totalNew() ? h("button", { className: "quiet", onclick: markAll }, "Mark all as seen") : null,
           h("button", { className: "quiet", disabled: data.refreshing, onclick: () => check(true) }, "Check now")) : null));
