@@ -272,3 +272,12 @@ button.danger { color: var(--bad); }
 .track .edge:focus-visible { outline: none; }
 .readout { display: flex; justify-content: space-between; align-items: baseline; }
 .hint { font-size: 12px; }
+
+.tracks { position: relative; display: grid; grid-template-columns: 52px 1fr; gap: 4px 10px; align-items: center; font-size: 12px; }
+.lane { position: relative; height: 22px; background: #0c0c0b; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; cursor: pointer; }
+.lane .block { position: absolute; top: 3px; bottom: 3px; min-height: 0; padding: 0; border-radius: 3px; background: var(--second); border: 0; }
+.lane .block.snap { background: var(--accent); width: 10px; }
+.lane .dot { position: absolute; top: 5px; width: 12px; height: 12px; margin-left: -6px; min-height: 0; padding: 0; border-radius: 50%; background: var(--good); border: 0; }
+.lane .cutmark { position: absolute; top: 0; bottom: 0; background: #ffffff22; pointer-events: none; }
+.playline { position: absolute; top: 0; bottom: 0; left: 62px; right: 0; pointer-events: none; }
+.playline .head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }

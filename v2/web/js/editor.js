@@ -6,6 +6,7 @@ import { soundPanel, soundPlayer } from "./sound.js";
 import { icon } from "./icons.js";
 import { voiceTimeline } from "./voice.js";
 import { trimBar } from "./trim.js";
+import { tracks } from "./tracks.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
@@ -82,6 +83,7 @@ export function editorView(root, { go, render, update }) {
     });
   }
 
+  const lanes = tracks({ clip, video, select: (id) => camera.select(id) });
   const trim = trimBar({
     clip, project, video,
     commit: async (start, end) => {
@@ -198,6 +200,7 @@ export function editorView(root, { go, render, update }) {
     if (document.activeElement !== scrub) scrub.value = elapsed;
     time.textContent = clock(elapsed);
     trim.sync(video.currentTime);
+    lanes.sync(video.currentTime);
     draw(context, video, style(), clip.lines, elapsed, tab() === "layout" ? style().boxes : boxesAt(style(), clip.moves, elapsed));
     frame = requestAnimationFrame(tick);
   };
@@ -458,7 +461,7 @@ export function editorView(root, { go, render, update }) {
   }, h("span", {}, `${index + 1}. ${other.title}${other.style ? " (custom)" : ""}`))));
 
   root.append(h("div", { className: "clipbar" }, strip, scopeControls()), h("div", { className: "editor" },
-    h("div", { className: "work" }, stage, h("div", { className: "transport" }, play, scrub, time), voice?.element ?? "", trim.element),
+    h("div", { className: "work" }, stage, h("div", { className: "transport" }, play, scrub, time), lanes.element, voice?.element ?? "", trim.element),
     canvas,
     panel));
   buildBoxes();
