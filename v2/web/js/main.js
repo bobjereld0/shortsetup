@@ -22,7 +22,7 @@ function signature() {
   const project = state.project;
   if (!project) return "";
   const clips = project.clips.map((c) => [c.id, c.status, c.start, c.end, c.file, c.url, c.post ? 1 : 0, c.thumb?.version, c.thumb_note, c.moves, c.sounds, c.post?.title, c.post_dirty]);
-  return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, project.note, clips]);
+  return JSON.stringify([project.ready, project.has_source, project.job.busy, project.job.error, project.note, project.wanted, clips]);
 }
 
 function jobBar() {

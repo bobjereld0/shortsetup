@@ -144,6 +144,18 @@ def project_action(project_id, action, body):
             jobs.start(project_id, lambda report: pipeline.top_up(project_id, report))
         else:
             jobs.start(project_id, lambda report: pipeline.prepare(project_id, report), heavy=True, finished=READY)
+    elif action == "wanted":
+        wanted = clamp(body.get("wanted", 3), 1, 30)
+
+        def change(current):
+            current["wanted"], current["note"] = wanted, ""
+            pipeline.fill_slots(current)
+
+        project = store.update_project(project_id, change)
+        # Clips already found are never thrown away. The new number decides how many more to look for.
+        if (len(pipeline.active(project)) < wanted and project["ready"] and not jobs.status(project_id)["busy"]
+                and (store.project_dir(project_id) / "source.mp4").exists()):
+            jobs.start(project_id, lambda report: pipeline.top_up(project_id, report))
     elif action == "export":
         jobs.start(project_id, lambda report: pipeline.export_all(project_id, report), heavy=True,
                    finished=("input", "Your clips are exported", "check the thumbnails and posts, then publish"))

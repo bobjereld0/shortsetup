@@ -76,7 +76,18 @@ export function reviewView(root, actions) {
   const top = h("div", { className: "row spread" });
   const note = h("p", { className: "dim" });
   const hint = h("p", { className: "dim" }, "Keyboard: K keeps the next clip, X skips it.");
-  const page = h("div", { className: "page" }, top, note, grid, hint);
+  // How many clips to aim for. Raising it finds more. Lowering it keeps what is here and only changes the goal.
+  const amount = h("input", { type: "number", min: 1, max: 30, step: 1, value: state.project.wanted, title: "How many clips you want" });
+  amount.onchange = async () => {
+    const value = Math.max(1, Math.min(30, Math.round(Number(amount.value)) || state.project.wanted));
+    amount.value = value;
+    if (value === state.project.wanted) return;
+    state.project.wanted = value;
+    sync();
+    actions.update(await projectApi("/wanted", { wanted: value }));
+  };
+  const amountRow = h("div", { className: "row" }, h("label", { className: "dim" }, "How many clips"), amount);
+  const page = h("div", { className: "page" }, top, amountRow, note, grid, hint);
   root.append(page);
   let sourceKnown = state.project.has_source;
 
@@ -145,6 +156,7 @@ export function reviewView(root, actions) {
         rejected.length ? h("button", { onclick: () => change(rejected.at(-1).id, { status: "pending" }) }, icon("undo"), "Undo skip") : null,
         clips.length < project.wanted && !busy ? h("button", { onclick: async () => actions.update(await projectApi("/retry", {})) }, "Find more") : null,
         h("button", { className: "primary", disabled: !kept, onclick: () => actions.go("edit") }, "Edit kept clips")));
+    if (document.activeElement !== amount) amount.value = project.wanted;
     note.textContent = project.note || "";
     note.hidden = !project.note;
     hint.hidden = !clips.some((c) => c.status === "pending");
