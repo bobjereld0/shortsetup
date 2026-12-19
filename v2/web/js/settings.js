@@ -144,6 +144,12 @@ function youtubeSection(settings, refresh, dialog, render) {
       settings.has_client ? null : h("button", { onclick: connect }, "Save and sign in")) : null);
 }
 
+function autoUpdate(settings) {
+  const box = h("input", { type: "checkbox", checked: settings.auto_update });
+  box.onchange = async () => (state.home.settings = await api("settings", { auto_update: box.checked }));
+  return h("label", { className: "check" }, box, "Check for updates and install them every time the app starts");
+}
+
 function followingSection(settings) {
   const auto = h("input", { type: "checkbox", checked: settings.auto_start });
   auto.onchange = async () => (state.home.settings = await api("settings", { auto_start: auto.checked }));
@@ -253,7 +259,7 @@ export function openSettings(render) {
     followingSection(settings),
     settings.user.owner ? performanceSection(settings) : null,
     settings.user.owner ? wifiSection(settings, refresh) : null,
-    settings.user.owner ? h("section", {}, h("h2", {}, "Updates"), update, status, install) : null,
+    settings.user.owner ? h("section", {}, h("h2", {}, "Updates"), autoUpdate(settings), update, status, install) : null,
     h("footer", {},
       !settings.user.owner ? h("button", { onclick: async () => { await api("logout", {}); location.href = "/login.html"; } }, "Sign out") : null,
       h("button", { className: "primary", onclick: () => { dialog.close(); render(); } }, "Done")));

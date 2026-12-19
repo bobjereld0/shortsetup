@@ -1,5 +1,6 @@
 import { state, h, api, toast } from "./core.js";
 import { icon } from "./icons.js";
+import { restartApp } from "./update.js";
 
 // The window that used to open behind the app now lives here. It shows the same log the console would have printed.
 let position = -1;
@@ -32,6 +33,16 @@ export function openTerminal() {
     timer = setTimeout(pull, 1000);
   }
 
+  const restart = async (event) => {
+    const busy = state.project?.job?.busy;
+    if (!confirm(busy ? "A task is still running and will be lost. Restart Shorts Studio anyway?" : "Restart Shorts Studio? This page reloads when it is back.")) return;
+    try {
+      await restartApp(event.currentTarget);
+    } catch {
+      // The message is already shown.
+    }
+  };
+
   const quit = async () => {
     const busy = state.project?.job?.busy;
     if (!confirm(busy ? "A task is still running and will be lost. Close Shorts Studio anyway?" : "Close Shorts Studio? You can open it again from the desktop shortcut.")) return;
@@ -59,6 +70,7 @@ export function openTerminal() {
     output,
     h("footer", {},
       owner ? h("button", { className: "danger", onclick: quit }, "Quit app") : null,
+      owner ? h("button", { onclick: restart }, "Restart app") : null,
       h("button", { onclick: copy }, "Copy"),
       h("button", { className: "primary", onclick: () => dialog.close() }, "Close")));
   dialog.onclose = () => clearTimeout(timer);

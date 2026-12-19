@@ -46,6 +46,7 @@ def public_settings():
         "share_keys": config["share_keys"] if owner else None,
         "whisper_model": config["whisper_model"],
         "auto_start": bool(config["auto_start"]),
+        "auto_update": bool(config.get("auto_update", True)),
         "stale": updater.stale(),
         "has_client": bool(youtube.client()),
         "client_bundled": youtube.bundled() is not None and not config["youtube_client"],
@@ -75,6 +76,12 @@ def clamp(value, low, high):
     return max(low, min(high, int(value)))
 
 
+def discard_unfinished(project_id):
+    """A video that was cancelled before it was ready has nothing worth keeping."""
+    if not store.load_project(project_id)["ready"]:
+        library.remove(project_id, "project", True)
+
+
 def create(body):
     source = str(body["source"]).strip()
     source = source.split("#__youtubedl_smuggle", 1)[0]
@@ -87,7 +94,8 @@ def create(body):
     minimum = clamp(body.get("min", 20), 5, 170)
     maximum = clamp(body.get("max", 60), minimum + 5, 180)
     project = store.new_project(source, clamp(body.get("wanted", 3), 1, 30), minimum, maximum)
-    jobs.start(project["id"], lambda report: pipeline.prepare(project["id"], report), heavy=True, finished=READY)
+    jobs.start(project["id"], lambda report: pipeline.prepare(project["id"], report), heavy=True, finished=READY,
+               on_cancel=lambda: discard_unfinished(project["id"]))
     return project_view(project["id"])
 
 
@@ -144,7 +152,8 @@ def project_action(project_id, action, body):
         if ready and has_source:
             jobs.start(project_id, lambda report: pipeline.top_up(project_id, report))
         else:
-            jobs.start(project_id, lambda report: pipeline.prepare(project_id, report), heavy=True, finished=READY)
+            jobs.start(project_id, lambda report: pipeline.prepare(project_id, report), heavy=True, finished=READY,
+                       on_cancel=lambda: discard_unfinished(project_id))
     elif action == "wanted":
         wanted = clamp(body.get("wanted", 3), 1, 30)
 
@@ -167,7 +176,7 @@ def project_action(project_id, action, body):
     elif action == "publish":
         if body.get("privacy") not in ("private", "unlisted", "public"):
             raise ValueError("Choose who can see the videos")
-        jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report),
+        jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report), cancellable=False,
                    finished=("done", "Published to YouTube", "all selected clips are uploaded"))
     elif action == "ai-edit":
         ids = [str(i) for i in body["clips"]] if isinstance(body.get("clips"), list) else None
@@ -187,8 +196,13 @@ def project_action(project_id, action, body):
         ids = [str(i) for i in body.get("clips") or []]
         jobs.start(project_id, lambda report: pipeline.publish(
             project_id, {"clips": ids, "update": True, "schedule": {}, "for_kids": False, "privacy": "private",
-                         "account": body.get("account")}, report),
+                         "account": body.get("account")}, report), cancellable=False,
                    finished=("done", "YouTube updated", "the titles and descriptions now match"))
+    elif action == "cancel":
+        if not jobs.cancel(project_id):
+            raise ValueError("Nothing is running")
+        if not (store.project_dir(project_id) / "project.json").exists():
+            return {"gone": True}
     elif action == "reveal":
         if paths.user() != paths.OWNER:
             raise PermissionError("Only the host computer can open its folders")
@@ -452,6 +466,9 @@ class Handler(BaseHTTPRequestHandler):
                 changes["cpu_percent"] = clamp(body["cpu_percent"], 30, 100)
             if body.get("auto_start") is not None:
                 changes["auto_start"] = body["auto_start"] is True
+            if body.get("auto_update") is not None:
+                self.owner_only()
+                changes["auto_update"] = body["auto_update"] is True
             store.save_settings(changes)
             if "cpu_percent" in changes:
                 resources.apply(changes["cpu_percent"])

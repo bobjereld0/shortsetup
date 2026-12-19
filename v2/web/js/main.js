@@ -41,7 +41,8 @@ function jobBar() {
     progress.value = job.progress;
     readout.textContent = percent(job.progress);
   }
-  bar.querySelector("button").hidden = !job.error || state.step === "publish";
+  bar.querySelector(".retry").hidden = !job.error || state.step === "publish";
+  bar.querySelector(".cancel").hidden = !job.busy || job.cancellable === false;
 }
 
 export function render() {
@@ -117,7 +118,33 @@ document.getElementById("open-terminal").prepend(icon("terminal"));
 document.getElementById("open-terminal").onclick = openTerminal;
 document.getElementById("open-library").onclick = () => go("library");
 document.getElementById("open-settings").onclick = () => openSettings(render);
-document.querySelector("#job button").onclick = async () => update(await projectApi("/retry", {}));
+document.querySelector("#job .retry").onclick = async () => update(await projectApi("/retry", {}));
+document.querySelector("#job .cancel").onclick = async (event) => {
+  const project = state.project;
+  const fresh = !project.ready;
+  const text = fresh
+    ? "Cancel this? The video will be removed and you can start again."
+    : "Cancel what is running? Anything it already finished is kept.";
+  if (!confirm(text)) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Cancelling...";
+  try {
+    const result = await projectApi("/cancel", {});
+    if (result.gone) {
+      state.project = null;
+      state.home = await api("home");
+      await go("source");
+      toast("Cancelled", "ok");
+    } else {
+      update(result);
+      toast("Cancelled", "ok");
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = "Cancel";
+  }
+};
 window.addEventListener("unhandledrejection", (event) => toast(event.reason.message));
 
 state.home = await api("home");

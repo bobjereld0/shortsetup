@@ -1,5 +1,6 @@
 import os
 import shutil
+import socket
 import json
 import subprocess
 import sys
@@ -92,6 +93,30 @@ def finish(restart):
     os._exit(0)
 
 
+def auto_update():
+    """Before the app starts, looks for a newer version and installs it, so the .vbs always opens the latest."""
+    if os.getenv("SHORTS_NO_UPDATE") or os.getenv("SHORTS_CHILD") == "1":
+        return
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+            return  # The app is already open. Replacing its files now would only confuse it.
+    except OSError:
+        pass
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app import store, updater
+
+        if not store.settings().get("auto_update", True) or not updater.managed():
+            return
+        if updater.check(timeout=15)["available"]:
+            print("A new version is available. Installing it before starting.")
+            updater.install()
+            print("Updated.")
+    except Exception as error:
+        # No internet, or git is missing. The app that is here still starts.
+        print(f"Skipped the update check: {error}")
+
+
 def hide_console():
     """On Windows, starts the app again with no console window and tells the caller to close this one.
 
@@ -121,6 +146,7 @@ def main():
         sys.exit(f"Missing {', '.join(missing)}. Run the installer again.")
     if hide_console():
         sys.exit(0)
+    auto_update()
     environment = {**os.environ, "SHORTS_CHILD": "1"}
     try:
         while (code := subprocess.call([sys.executable, os.path.abspath(__file__)], env=environment)) == RESTART:

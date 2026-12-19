@@ -63,13 +63,19 @@ def run(arguments, folder, duration=None, progress=None):
         cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding="utf-8", errors="replace",
     )
-    for line in process.stdout:
-        match = re.match(r"out_time_us=(\d+)", line)
-        if match and progress:
-            progress(min(1, int(match.group(1)) / 1e6 / duration))
-    errors = process.stderr.read()
-    if process.wait():
-        raise RuntimeError(f"Export failed: {errors.strip()[-400:]}")
+    try:
+        for line in process.stdout:
+            match = re.match(r"out_time_us=(\d+)", line)
+            if match and progress:
+                progress(min(1, int(match.group(1)) / 1e6 / duration))
+        errors = process.stderr.read()
+        if process.wait():
+            raise RuntimeError(f"Export failed: {errors.strip()[-400:]}")
+    except BaseException:
+        # Also when the person pressed Cancel: the encoder must not keep running behind the scenes.
+        process.kill()
+        process.wait()
+        raise
 
 
 def render(source, clip, style, words, target, progress):
@@ -126,8 +132,13 @@ def render(source, clip, style, words, target, progress):
             parts.append(f"[base]{labels}amix=inputs={len(sounds) + 1}:duration=first:normalize=0,alimiter=limit=0.97[mix]")
             mapped = "mix"
         sound_map = [] if mapped is None else ["-map", mapped if mapped == "0:a" else f"[{mapped}]"]
-        run([*inputs, "-filter_complex", ";".join(parts), "-map", "[out]", *sound_map,
+        try:
+            run([*inputs, "-filter_complex", ";".join(parts), "-map", "[out]", *sound_map,
              "-threads", str(resources.threads()),
              "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-profile:v", "high", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(Path(target).resolve())],
             folder, duration, progress)
+        except BaseException:
+            # Stopped or failed half way: do not leave a partly written video under the final name.
+            Path(target).unlink(missing_ok=True)
+            raise

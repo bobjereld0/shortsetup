@@ -19,8 +19,8 @@ def managed():
     return (REPOSITORY / ".git").exists()
 
 
-def _git(*arguments):
-    result = subprocess.run(["git", "-C", str(REPOSITORY), *arguments], capture_output=True, text=True, timeout=120)
+def _git(*arguments, timeout=120):
+    result = subprocess.run(["git", "-C", str(REPOSITORY), *arguments], capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"Update check failed: {result.stderr.strip()[-200:]}")
     return result.stdout.strip()
@@ -31,10 +31,10 @@ def _branch():
     return BRANCH if name == "HEAD" else name
 
 
-def check():
+def check(timeout=120):
     if not managed():
         return {"available": False, "managed": False, "install": INSTALL}
-    _git("fetch", "--depth", "1", "origin", _branch())
+    _git("fetch", "--depth", "1", "origin", _branch(), timeout=timeout)
     return {
         "available": _git("rev-parse", "HEAD") != _git("rev-parse", "FETCH_HEAD"),
         "managed": True,
@@ -43,18 +43,23 @@ def check():
     }
 
 
-def apply():
-    global restart_requested
-    if jobs.any_busy():
-        raise ValueError("Wait for the current task to finish, then update")
-    if not check()["available"]:
-        return {"restarting": False}
+def install():
+    """Puts the newest files and libraries in place. The app must be restarted afterwards."""
     _git("reset", "--hard", "FETCH_HEAD")
     packages = subprocess.run(
         [sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(ROOT / "requirements.txt")],
         capture_output=True, text=True)
     if packages.returncode:
         raise RuntimeError(f"Updated the app but not its packages: {packages.stderr.strip()[-200:]}")
+
+
+def apply():
+    global restart_requested
+    if jobs.any_busy():
+        raise ValueError("Wait for the current task to finish, then update")
+    if not check()["available"]:
+        return {"restarting": False}
+    install()
     restart_requested = True
     threading.Timer(0.5, server.shutdown).start()
     return {"restarting": True}

@@ -1,9 +1,10 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import resources
+from . import jobs, resources
 
 
 def probe(path):
@@ -71,11 +72,16 @@ def make_playable(source, target, report):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
     audio = ["-c:a", "copy"] if same_audio else ["-c:a", "aac", "-b:a", "256k"]
     report("Preparing video for preview")
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-         "-threads", str(resources.threads()), *video, *audio, "-movflags", "+faststart", str(target)],
-        check=True,
-    )
+    # Written under another name first, so a stopped job never leaves a half-finished video that looks complete.
+    partial = Path(target).with_name("source.partial.mp4")
+    try:
+        jobs.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+             "-threads", str(resources.threads()), *video, *audio, "-movflags", "+faststart", "-f", "mp4", str(partial)],
+        )
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
     return not (same_video and same_audio)
 
 

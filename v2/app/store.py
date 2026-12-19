@@ -13,6 +13,7 @@ DEFAULT_SETTINGS = {
     "whisper_model": "small",
     "cpu_percent": 80,
     "auto_start": False,
+    "auto_update": True,
     "lan": {"enabled": False, "hash": ""},
     "keys": [],
     "share_keys": True,
