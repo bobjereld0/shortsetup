@@ -286,7 +286,7 @@ button.danger { color: var(--bad); }
 .section-title { font-size: 16px; margin-bottom: 10px; }
 .following { display: grid; gap: 12px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
-.chip { flex: none; padding-left: 6px; border-radius: 999px; min-height: 40px; }
+.chip { position: relative; flex: none; padding-left: 6px; border-radius: 999px; min-height: 40px; }
 .chip.on { border-color: var(--accent); background: var(--accent-soft); }
 .chip.add { color: var(--dim); border-style: dashed; padding-left: 12px; }
 .avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); font-size: 11px; font-weight: 700; }
@@ -314,3 +314,5 @@ button.danger { color: var(--bad); }
 .now { max-width: 760px; }
 a.button { display: inline-flex; align-items: center; min-height: 34px; padding: 5px 13px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); color: var(--text); text-decoration: none; }
 .person-form { display: grid; gap: 12px; max-width: 760px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.alert { position: absolute; top: -7px; left: 20px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 12px; line-height: 1; box-shadow: 0 0 0 2px var(--bg); }
+.chips { padding-top: 8px; }

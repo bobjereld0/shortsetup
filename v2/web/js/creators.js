@@ -101,9 +101,9 @@ export function peopleSection({ use }) {
   function paintChips() {
     chips.replaceChildren(
       h("button", { className: `chip ${selected === ALL ? "on" : ""}`, onclick: () => select(ALL) },
-        h("span", { className: "avatar all" }, icon("play")), "New videos", totalNew() ? h("b", { className: "count" }, totalNew()) : null),
+        h("span", { className: "avatar all" }, icon("play")), "All videos", totalNew() ? h("b", { className: "alert", title: "Videos you have not seen yet" }, "!") : null),
       ...data.people.map((p) => h("button", { className: `chip ${selected === p.id ? "on" : ""}`, onclick: () => select(p.id) },
-        h("span", { className: "avatar" }, initials(p.name)), p.name, p.new ? h("b", { className: "count" }, p.new) : null)),
+        h("span", { className: "avatar" }, initials(p.name)), p.name, p.new ? h("b", { className: "alert", title: `${p.new} video${p.new === 1 ? "" : "s"} you have not seen yet` }, "!") : null)),
       h("button", { className: "chip add", onclick: () => edit({}) }, icon("plus"), "Add person"));
   }
 
@@ -111,10 +111,11 @@ export function peopleSection({ use }) {
     rail.replaceChildren();
     if (editing) return;
     if (selected === ALL) {
-      const items = data.people.flatMap((p) => p.videos.filter((v) => v.new).map((v) => ({ owner: p, video: v })));
+      const items = data.people.flatMap((p) => p.videos.map((v) => ({ owner: p, video: v })))
+        .sort((a, b) => Number(b.video.new) - Number(a.video.new) || (b.video.date || 0) - (a.video.date || 0));
       rail.append(...(items.length
         ? items.map(({ owner, video }) => card(owner, video, owner.name))
-        : [h("p", { className: "dim empty" }, data.people.length ? "Nothing new. You are all caught up." : "Add a streamer or creator and their new videos and past streams show up here.")]));
+        : [h("p", { className: "dim empty" }, data.people.length ? (data.refreshing ? "Checking their channels..." : "No videos found yet.") : "Add a streamer or creator and their videos and past streams show up here. A ! appears over their name when they post something you have not seen.")]));
       return;
     }
     const owner = person();
@@ -129,7 +130,7 @@ export function peopleSection({ use }) {
     const owner = person();
     if (!owner) {
       stage.append(h("div", { className: "row spread" },
-        h("span", { className: "dim" }, data.refreshing ? "Checking for new videos..." : "New videos from the people you follow"),
+        h("span", { className: "dim" }, data.refreshing ? "Checking for new videos..." : "Everything from the people you follow. Unseen videos come first."),
         data.people.length ? h("div", { className: "row" },
           totalNew() ? h("button", { className: "quiet", onclick: markAll }, "Mark all as seen") : null,
           h("button", { className: "quiet", disabled: data.refreshing, onclick: () => check(true) }, "Check now")) : null));
