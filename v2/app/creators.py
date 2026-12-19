@@ -1,9 +1,11 @@
+import datetime
 import json
 import re
 import threading
 import time
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from . import paths, store
 
@@ -128,7 +130,8 @@ def _kick(base):
             continue
         thumb = (item.get("thumbnail") or {}).get("src") if isinstance(item.get("thumbnail"), dict) else item.get("thumbnail")
         found.append({"id": f"kk:{video}", "platform": "kick", "kind": "video", "title": item.get("session_title") or "Untitled",
-                      "url": f"https://kick.com/{slug}/videos/{video}", "thumb": thumb or "", "embed": "", "date": None})
+                      "url": f"https://kick.com/{slug}/videos/{video}", "thumb": thumb or "", "embed": "",
+                      "date": _stamp(item.get("start_time") or item.get("created_at"))})
     return found
 
 
@@ -136,9 +139,62 @@ READERS = {"youtube": _youtube, "twitch": _twitch, "kick": _kick}
 
 
 def _merge(old, fresh):
+    # A list from the site often has no dates, so a date found earlier is kept.
+    dates = {v["id"]: v["date"] for v in old if v.get("date")}
+    fresh = [{**v, "date": v.get("date") or dates.get(v["id"])} for v in fresh]
     known = {v["id"] for v in fresh}
     merged = fresh + [v for v in old if v["id"] not in known]
     return merged[:KEEP * 3]
+
+
+def _stamp(value):
+    """Turns what a site says about when something was published into seconds, or None."""
+    if isinstance(value, (int, float)) and value > 0:
+        return int(value)
+    text = str(value or "").strip()
+    try:
+        if re.fullmatch(r"\d{8}", text):
+            return int(datetime.datetime.strptime(text, "%Y%m%d").replace(hour=12, tzinfo=datetime.timezone.utc).timestamp())
+        if text:
+            return int(datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        pass
+    return None
+
+
+def _date_of(url):
+    """Asks the site for one video's publish date. The channel lists on YouTube and Twitch leave it out."""
+    import yt_dlp
+
+    options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+               "ignore_no_formats_error": True, "socket_timeout": 20}
+    with yt_dlp.YoutubeDL(options) as downloader:
+        info = downloader.extract_info(url, download=False, process=False) or {}
+    return _stamp(info.get("timestamp") or info.get("release_timestamp") or info.get("upload_date"))
+
+
+DATE_OF = _date_of
+DATES_PER_CHECK = 40
+
+
+def _fill_dates(videos):
+    """Looks up the missing dates a few at a time, newest first. Once found, a date is kept for good."""
+    missing = [v for v in videos if not v.get("date")][:DATES_PER_CHECK]
+    if not missing:
+        return videos
+
+    def look(video):
+        try:
+            return DATE_OF(video["url"])
+        except Exception as error:
+            print(f"Could not find the date of {video['url']}: {str(error).splitlines()[0][:120] if str(error) else 'unknown error'}")
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for video, date in zip(missing, pool.map(look, missing)):
+            if date:
+                video["date"] = date
+    return videos
 
 
 def _refresh_person(person, force, readers):
@@ -157,7 +213,7 @@ def _refresh_person(person, force, readers):
             person["errors"][platform] = str(error).splitlines()[0][:160] if str(error) else "Could not be checked"
             continue
         person["errors"].pop(platform, None)
-        person["videos"] = _merge(person.get("videos", []), fresh)
+        person["videos"] = _fill_dates(_merge(person.get("videos", []), fresh))
         if platform not in person["baselined"]:
             person["seen"] = list({*person["seen"], *(v["id"] for v in fresh)})
             person["baselined"].append(platform)
@@ -203,8 +259,8 @@ def view():
     for person in _load()["people"]:
         seen = set(person.get("seen", []))
         stored = person.get("videos", [])
-        if stored and all(v.get("date") for v in stored):
-            stored = sorted(stored, key=lambda v: -v["date"])
+        if any(v.get("date") for v in stored):
+            stored = sorted(stored, key=lambda v: -(v.get("date") or 0))
         videos = [{**v, "new": v["id"] not in seen} for v in stored]
         people.append({"id": person["id"], "name": person["name"], "links": person["links"], "videos": videos,
                        "new": sum(1 for v in videos if v["new"]), "errors": person.get("errors", {}),
