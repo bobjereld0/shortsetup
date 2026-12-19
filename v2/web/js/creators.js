@@ -4,6 +4,24 @@ import { icon } from "./icons.js";
 const PLATFORMS = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" };
 const ALL = "all";
 
+// Videos whose date is not known yet are placed by their neighbours, so the list still mixes everyone newest first
+// instead of showing one person after another.
+function newestFirst(items) {
+  const rank = new Map();
+  for (const owner of items.map((i) => i.owner).filter((o, n, all) => all.indexOf(o) === n)) {
+    const groups = {};
+    for (const video of owner.videos) (groups[`${video.platform}${video.kind}`] ||= []).push(video);
+    for (const list of Object.values(groups)) {
+      let last = null;
+      list.forEach((video, index) => {
+        if (video.date) last = video.date;
+        rank.set(video.id, video.date || (last ? last - (index + 1) : -index));
+      });
+    }
+  }
+  return items.sort((a, b) => rank.get(b.video.id) - rank.get(a.video.id));
+}
+
 function ago(seconds) {
   if (!seconds) return "";
   const when = new Date(seconds * 1000);
@@ -115,8 +133,7 @@ export function peopleSection({ use }) {
     rail.replaceChildren();
     if (editing) return;
     if (selected === ALL) {
-      const items = data.people.flatMap((p) => p.videos.map((v) => ({ owner: p, video: v })))
-        .sort((a, b) => (b.video.date || 0) - (a.video.date || 0));
+      const items = newestFirst(data.people.flatMap((p) => p.videos.map((v) => ({ owner: p, video: v }))));
       rail.append(...(items.length
         ? items.map(({ owner, video }) => card(owner, video, owner.name))
         : [h("p", { className: "dim empty" }, data.people.length ? (data.refreshing ? "Checking their channels..." : "No videos found yet.") : "Add a streamer or creator and their videos and past streams show up here. A ! appears over their name when they post something you have not seen.")]));

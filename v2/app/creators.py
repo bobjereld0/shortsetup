@@ -200,6 +200,9 @@ def _fill_dates(videos):
 def _refresh_person(person, force, readers):
     now = time.time()
     if not force and now - person.get("checked", 0) < RECHECK:
+        # Not time to look at the channels again, but dates that are still missing can be found now.
+        if any(not v.get("date") for v in person.get("videos", [])):
+            person["videos"] = _fill_dates(person["videos"])
         return
     person.setdefault("errors", {})
     person.setdefault("seen", [])
