@@ -10,8 +10,8 @@ import { installUpdate } from "./update.js";
 import { startStatus } from "./status.js";
 import { openTerminal } from "./terminal.js";
 
-const views = { source: sourceView, clips: reviewView, framing: editorView, captions: editorView, sound: editorView, publish: publishView, library: libraryView };
-const labels = { source: "Video", clips: "Clips", framing: "Framing", captions: "Captions", sound: "Edit", publish: "Publish" };
+const views = { source: sourceView, clips: reviewView, edit: editorView, publish: publishView, library: libraryView };
+const labels = { source: "Video", clips: "Clips", edit: "Edit", publish: "Publish" };
 let cleanup = null;
 let timer = null;
 let shown = "";

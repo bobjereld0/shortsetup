@@ -11,6 +11,7 @@ const copy = (value) => JSON.parse(JSON.stringify(value));
 const boxLabels = { fill: "Screen", top: "Top", bottom: "Bottom", full: "Visible area" };
 
 export function editorView(root, { go, render, update }) {
+  const tab = () => state.tab || "layout";
   const project = state.project;
   const clips = keptClips();
   state.selected = Math.min(state.selected, clips.length - 1);
@@ -93,7 +94,7 @@ export function editorView(root, { go, render, update }) {
 
   function buildBoxes() {
     stage.querySelectorAll(".box").forEach((element) => element.remove());
-    if (state.step !== "framing") return;
+    if (tab() !== "layout") return;
     activeBoxes(style()).forEach((name, index) => {
       const handle = h("i");
       const element = h("div", { className: `box ${index ? "second" : ""}`, "data-name": name }, h("b", {}, boxLabels[name]), handle);
@@ -161,9 +162,8 @@ export function editorView(root, { go, render, update }) {
   video.onpause = () => play.replaceChildren(icon("play"), "Play");
 
   const sounds = soundPlayer(clip, style);
-  const edit = state.step === "sound";
-  const camera = { selected: edit && clip.moves?.some((m) => m.id === state.move) ? state.move : null, select: null };
-  const voice = edit ? voiceTimeline(clip, video, render, camera) : null;
+  const camera = { selected: clip.moves?.some((m) => m.id === state.move) ? state.move : null, select: null };
+  const voice = voiceTimeline(clip, video, render, camera);
   let frame;
   let skipping = false;
   const stopSkipping = () => {
@@ -198,7 +198,7 @@ export function editorView(root, { go, render, update }) {
     if (document.activeElement !== scrub) scrub.value = elapsed;
     time.textContent = clock(elapsed);
     trim.sync(video.currentTime);
-    draw(context, video, style(), clip.lines, elapsed, state.step === "framing" ? style().boxes : boxesAt(style(), clip.moves, elapsed));
+    draw(context, video, style(), clip.lines, elapsed, tab() === "layout" ? style().boxes : boxesAt(style(), clip.moves, elapsed));
     frame = requestAnimationFrame(tick);
   };
 
@@ -216,7 +216,7 @@ export function editorView(root, { go, render, update }) {
   function buildGhosts() {
     stage.querySelectorAll(".ghost").forEach((element) => element.remove());
     const move = selectedMove();
-    if (!move) return;
+    if (!move || tab() !== "camera") return;
     Object.keys(move.pos).forEach((name, index) => {
       const size = style().boxes[name];
       const element = h("div", { className: `box ghost ${index ? "second" : ""}`, "data-name": name }, h("b", {}, `Camera: ${boxLabels[name]}`));
@@ -238,6 +238,7 @@ export function editorView(root, { go, render, update }) {
     const move = (clip.moves || []).find((m) => m.id === id);
     camera.selected = move ? id : null;
     state.move = camera.selected;
+    if (move && tab() !== "camera") setTab("camera");
     if (move) {
       video.pause();
       // Show the picture after the move, which is the picture the person is adjusting.
@@ -302,7 +303,7 @@ export function editorView(root, { go, render, update }) {
       h("div", { className: "ai-edit" },
         h("button", { className: "primary", disabled: busy, onclick: () => askAi([clip]) }, icon("wand"), "AI edit this clip"),
         clips.length > 1 ? h("button", { disabled: busy, onclick: () => askAi(clips) }, icon("wand"), `AI edit all ${clips.length} clips`) : null),
-      h("p", { className: "dim" }, "The AI looks at the picture and what is said, then adds camera moves and a few sounds. Change anything it does."));
+      h("p", { className: "dim" }, "The AI follows whoever is talking: it looks at the picture and the words, cuts to each speaker as they start, and adds a couple of sounds for big moments. Change anything it does."));
   }
 
   function scopeControls() {
@@ -352,7 +353,7 @@ export function editorView(root, { go, render, update }) {
         fit();
         save();
         buildBoxes();
-        panel.replaceChildren(...framingPanel());
+        refreshPane();
       },
     }, label));
     const split = h("input", { type: "range", min: 0.2, max: 0.7, step: 0.01, value: style().split });
@@ -371,7 +372,6 @@ export function editorView(root, { go, render, update }) {
         ...sizeControls(),
         ),
       h("section", {}, ...presetControls()),
-      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("captions") }, "Next: captions", icon("arrow"))),
     ];
   }
 
@@ -398,13 +398,13 @@ export function editorView(root, { go, render, update }) {
         clip.lines.splice(from, line.length, ...words);
         clip.words = clip.lines;
         await projectApi(`/clips/${clip.id}`, { words: clip.words });
-        panel.replaceChildren(...captionPanel());
+        refreshPane();
       };
       return input;
     });
 
     const words = bind(h("input", { type: "number", min: 1, max: 8, value: captions.words }), "words", (e) => Math.max(1, Number(e.value) || 1));
-    words.onchange = () => panel.replaceChildren(...captionPanel());
+    words.onchange = () => refreshPane();
 
     return [
       h("section", {},
@@ -419,18 +419,35 @@ export function editorView(root, { go, render, update }) {
         h("label", { className: "check" }, bind(h("input", { type: "checkbox", checked: captions.uppercase }), "uppercase", (e) => e.checked), "All capitals"),
         h("p", { className: "dim" }, "Drag up or down on the preview to place captions.")),
       h("section", {}, h("h2", {}, "Fix words"), h("div", { className: "lines" }, lines)),
-      h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("sound") }, "Next: edit", icon("arrow"))),
     ];
   }
 
+  const tabs = { layout: "Layout", captions: "Captions", camera: "Camera", sound: "Sound" };
   const contents = () => {
-    if (state.step === "framing") return framingPanel();
-    if (state.step === "captions") return captionPanel();
-    const sound = soundPanel({ clip, style, save, go, render, time: () => Math.max(0, video.currentTime - clip.start),
+    if (tab() === "layout") return framingPanel();
+    if (tab() === "captions") return captionPanel();
+    if (tab() === "camera") return [cameraSection()];
+    return soundPanel({ clip, style, save, render, time: () => Math.max(0, video.currentTime - clip.start),
       seek: (value) => (video.currentTime = clip.start + value) });
-    return [cameraSection(), ...sound];
   };
-  const panel = h("aside", { className: "panel" }, contents());
+  const pane = h("div", { className: "pane" }, contents());
+  const tabBar = h("div", { className: "tabs", role: "tablist" });
+  const refreshPane = () => pane.replaceChildren(...contents());
+  const refreshTabs = () => tabBar.replaceChildren(...Object.entries(tabs).map(([key, label]) => h("button", {
+    role: "tab", "aria-selected": String(tab() === key), className: tab() === key ? "on" : "",
+    onclick: () => setTab(key),
+  }, label)));
+  function setTab(name) {
+    state.tab = name;
+    if (name !== "camera") camera.selected = null;
+    buildBoxes();
+    buildGhosts();
+    refreshTabs();
+    refreshPane();
+  }
+  refreshTabs();
+  const panel = h("aside", { className: "panel" }, tabBar, pane,
+    h("div", { className: "next" }, h("button", { className: "primary", onclick: () => go("publish") }, "Export and publish", icon("arrow"))));
   const strip = h("div", { className: "strip" }, clips.map((other, index) => h("button", {
     className: index === state.selected ? "on" : "",
     onclick: async () => {

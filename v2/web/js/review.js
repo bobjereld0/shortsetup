@@ -144,7 +144,7 @@ export function reviewView(root, actions) {
         clips.some((c) => c.status === "pending") ? h("button", { onclick: keepAll }, "Keep all") : null,
         rejected.length ? h("button", { onclick: () => change(rejected.at(-1).id, { status: "pending" }) }, icon("undo"), "Undo skip") : null,
         clips.length < project.wanted && !busy ? h("button", { onclick: async () => actions.update(await projectApi("/retry", {})) }, "Find more") : null,
-        h("button", { className: "primary", disabled: !kept, onclick: () => actions.go("framing") }, "Frame kept clips")));
+        h("button", { className: "primary", disabled: !kept, onclick: () => actions.go("edit") }, "Edit kept clips")));
     note.textContent = project.note || "";
     note.hidden = !project.note;
     hint.hidden = !clips.some((c) => c.status === "pending");

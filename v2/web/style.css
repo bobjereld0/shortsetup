@@ -127,6 +127,10 @@ canvas { height: clamp(360px, var(--editor-height), 880px); aspect-ratio: 9 / 16
 
 .panel { max-height: var(--editor-height); min-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .panel section, .panel > div > section { display: grid; gap: 12px; padding: 14px; border-bottom: 1px solid var(--line); }
+.tabs { position: sticky; top: 0; z-index: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--surface); border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); min-height: 42px; }
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.tabs button:active:not(:disabled) { transform: none; }
 .next { position: sticky; bottom: 0; padding: 12px 14px; background: var(--surface); border-top: 1px solid var(--line); margin-top: -1px; }
 .next button { width: 100%; min-height: 38px; }
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; background: #0c0c0b; border: 1px solid var(--line); border-radius: 8px; }
