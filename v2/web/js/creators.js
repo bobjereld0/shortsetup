@@ -106,7 +106,7 @@ export function peopleSection({ use }) {
 
   function choose(owner, video) {
     seen(owner, video);
-    use(video.url);
+    use(video.url.split("#__youtubedl_smuggle")[0]);
   }
 
   function card(owner, video, label) {

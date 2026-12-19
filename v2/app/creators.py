@@ -120,7 +120,7 @@ def _kick(base):
         video = entry.get("id")
         if video:
             found.append({"id": f"kk:{video}", "platform": "kick", "kind": "video", "title": entry.get("title") or "Untitled",
-                          "url": entry.get("url") or f"https://kick.com/{slug}/videos/{video}", "thumb": entry.get("thumbnail") or "",
+                          "url": clean_url(entry.get("url")) or f"https://kick.com/{slug}/videos/{video}", "thumb": entry.get("thumbnail") or "",
                           "embed": "", "date": entry.get("timestamp")})
     if found:
         return found
@@ -136,6 +136,11 @@ def _kick(base):
 
 
 READERS = {"youtube": _youtube, "twitch": _twitch, "kick": _kick}
+
+
+def clean_url(url):
+    """yt-dlp hides notes for itself after a # in some links. People should only ever see the real address."""
+    return str(url or "").split("#__youtubedl_smuggle", 1)[0]
 
 
 def _merge(old, fresh):
@@ -264,7 +269,7 @@ def view():
         stored = person.get("videos", [])
         if any(v.get("date") for v in stored):
             stored = sorted(stored, key=lambda v: -(v.get("date") or 0))
-        videos = [{**v, "new": v["id"] not in seen} for v in stored]
+        videos = [{**v, "url": clean_url(v.get("url")), "new": v["id"] not in seen} for v in stored]
         people.append({"id": person["id"], "name": person["name"], "links": person["links"], "videos": videos,
                        "new": sum(1 for v in videos if v["new"]), "errors": person.get("errors", {}),
                        "checked": person.get("checked", 0)})

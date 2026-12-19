@@ -77,6 +77,7 @@ def clamp(value, low, high):
 
 def create(body):
     source = str(body["source"]).strip()
+    source = source.split("#__youtubedl_smuggle", 1)[0]
     if not source:
         raise ValueError("Paste a video link first")
     if paths.user() != paths.OWNER and urlsplit(source).scheme not in ("http", "https"):
