@@ -495,6 +495,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class QuietServer(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows this option lets a second copy share the port, and the old copy keeps getting the visits.
+    allow_reuse_address = os.name != "nt"
     request_queue_size = 64
 
     def handle_error(self, request, client_address):

@@ -3,6 +3,7 @@ import shutil
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 import webbrowser
 
@@ -31,11 +32,17 @@ def serve():
     address = f"http://127.0.0.1:{PORT}"
     store.seal_all()
     resources.apply(store.settings()["cpu_percent"])
-    try:
-        server = create(PORT)
-    except OSError:
-        show_existing(address)
-        return 0
+    # A copy started by an update or restart may reach the port a moment before the old one lets go of it.
+    attempts = 60 if os.getenv("SHORTS_WAIT") else 1
+    for attempt in range(attempts):
+        try:
+            server = create(PORT)
+            break
+        except OSError:
+            if attempt + 1 == attempts:
+                show_existing(address)
+                return 0
+            time.sleep(0.5)
     updater.server = server
     try:
         start_lan()
@@ -47,12 +54,42 @@ def serve():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        updater.restart_requested = False
     server.server_close()
-    if updater.restart_requested and os.getenv("SHORTS_CHILD") != "1":
-        subprocess.Popen([sys.executable, os.path.abspath(__file__)], env={**os.environ, "SHORTS_NO_BROWSER": "1"})
-        return 0
-    return RESTART if updater.restart_requested else 0
+    finish(updater.restart_requested)
+
+
+def relaunch():
+    """Starts the next copy by itself, so a restart never depends on whatever started this one."""
+    environment = {key: value for key, value in os.environ.items() if key != "SHORTS_CHILD"}
+    environment.update(SHORTS_WAIT="1", SHORTS_NO_BROWSER="1")
+    options = {"start_new_session": True}
+    executable = sys.executable
+    if os.name == "nt":
+        folder, name = os.path.split(sys.executable)
+        if name.lower() == "pythonw.exe":
+            executable = os.path.join(folder, "python.exe")
+        new_group, no_window = 0x00000200, 0x08000000
+        options = {"creationflags": new_group | (0 if os.getenv("SHORTS_VISIBLE") else no_window)}
+        environment["SHORTS_HIDDEN"] = "1"
+    subprocess.Popen([executable, os.path.abspath(__file__)], env=environment, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+
+
+def finish(restart):
+    """Ends the app for real. Leftover connections and background threads must not keep an old copy answering."""
+    if restart:
+        try:
+            relaunch()
+        except OSError as error:
+            print(f"Could not start the new copy: {error}")
+    print("Shorts Studio is closing." if not restart else "Shorts Studio is restarting.")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+    os._exit(0)
 
 
 def hide_console():
