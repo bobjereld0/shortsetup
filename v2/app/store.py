@@ -12,6 +12,7 @@ DEFAULT_SETTINGS = {
     "gemini_model": "gemini-3.1-flash-lite",
     "whisper_model": "small",
     "cpu_percent": 80,
+    "auto_start": False,
     "lan": {"enabled": False, "hash": ""},
     "keys": [],
     "share_keys": True,

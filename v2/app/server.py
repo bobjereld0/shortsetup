@@ -45,6 +45,7 @@ def public_settings():
         "has_keys": ai.has_keys(),
         "share_keys": config["share_keys"] if owner else None,
         "whisper_model": config["whisper_model"],
+        "auto_start": bool(config["auto_start"]),
         "has_client": bool(youtube.client()),
         "client_bundled": youtube.bundled() is not None and not config["youtube_client"],
         "accounts": youtube.accounts(),
@@ -435,6 +436,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("cpu_percent") is not None:
                 self.owner_only()
                 changes["cpu_percent"] = clamp(body["cpu_percent"], 30, 100)
+            if body.get("auto_start") is not None:
+                changes["auto_start"] = body["auto_start"] is True
             store.save_settings(changes)
             if "cpu_percent" in changes:
                 resources.apply(changes["cpu_percent"])

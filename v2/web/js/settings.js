@@ -144,6 +144,15 @@ function youtubeSection(settings, refresh, dialog, render) {
       settings.has_client ? null : h("button", { onclick: connect }, "Save and sign in")) : null);
 }
 
+function followingSection(settings) {
+  const auto = h("input", { type: "checkbox", checked: settings.auto_start });
+  auto.onchange = async () => (state.home.settings = await api("settings", { auto_start: auto.checked }));
+  return h("section", {},
+    h("h2", {}, "People you follow"),
+    h("label", { className: "check" }, auto, "Start finding clips as soon as I press Use this video"),
+    h("p", { className: "note" }, "When this is off, the link is filled in and you press Find clips yourself."));
+}
+
 function performanceSection(settings) {
   const limits = settings.limits;
   const speed = h("select", {}, [["base", "Fast"], ["small", "Balanced"], ["medium", "Accurate, slow"]].map(([v, l]) => h("option", { value: v }, l)));
@@ -241,6 +250,7 @@ export function openSettings(render) {
     keysSection(settings, refresh),
     youtubeSection(settings, refresh, dialog, render),
     notificationsSection(),
+    followingSection(settings),
     settings.user.owner ? performanceSection(settings) : null,
     settings.user.owner ? wifiSection(settings, refresh) : null,
     settings.user.owner ? h("section", {}, h("h2", {}, "Updates"), update, status, install) : null,
