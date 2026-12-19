@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, ai_edit, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, waveform, youtube
+from . import ai, ai_edit, creators, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, waveform, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -305,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
+            if url.path == "/api/creators":
+                return self.reply(200, creators.view())
             if url.path == "/api/sfx":
                 return self.reply(200, {"sounds": sfx.catalog(), "job": jobs.status("sfx")})
             if url.path == "/api/update":
@@ -410,6 +412,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, parts, body):
         owner = paths.user() == paths.OWNER
+        if parts == ["api", "creators"]:
+            action = body.get("action")
+            if action == "save":
+                creators.save(body)
+            elif action == "remove":
+                creators.remove(str(body.get("id")))
+            elif action == "seen":
+                creators.mark_seen(str(body.get("id")), str(body.get("video")))
+            elif action == "refresh":
+                creators.start_refresh(body.get("force") is True)
+            else:
+                raise ValueError("Unknown action")
+            return self.reply(200, creators.view())
         if parts == ["api", "settings"]:
             changes = {}
             if body.get("whisper_model"):
