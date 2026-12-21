@@ -179,14 +179,16 @@ def make_thumbnail(project_id, clip_id, another=False, text=None):
     index = previous.get("index", 0) + int(another) if times else 0
     times = times or thumbnail.candidates(source, clip, style, words_for(project, clip))
     index %= len(times)
+    title = ((clip["post"] or {}).get("title") or clip["title"]).strip()
     if text is None:
-        text = previous.get("text", (clip["post"] or {}).get("title") or clip["title"])
+        edited = previous.get("text") and previous.get("title") and previous["text"] != previous["title"]
+        text = previous["text"] if edited else title
     kept_clips = [c for c in project["clips"] if c["status"] == "kept"]
     number = next((i for i, c in enumerate(kept_clips, 1) if c["id"] == clip_id), 1)
     target = output_folder(project) / clip_filename(number, clip).replace(".mp4", ".jpg")
     thumbnail.make(source, clip, style, times[index], text, target)
     _set_clip(project_id, clip_id, thumb={
-        "times": times, "index": index, "span": span, "text": text, "file": str(target),
+        "times": times, "index": index, "span": span, "text": text, "title": title, "file": str(target),
         "version": target.stat().st_mtime_ns})
 
 
