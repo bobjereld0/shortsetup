@@ -61,6 +61,7 @@ export function publishView(root, { update, go }) {
     update(await projectApi(`/${name}`, body));
   };
   const exportAll = () => act("export");
+  const queued = state.project.queue;
 
   const account = h("select", {}, [h("option", { value: "" }, "Choose a channel..."), ...accounts.map((a) => h("option", { value: a.id }, a.title))]);
   account.value = options.account;
@@ -126,6 +127,12 @@ export function publishView(root, { update, go }) {
         field("Streamers and people in these videos (used in descriptions and hashtags)", people),
         h("button", { disabled: busy || !clips.some((c) => c.post), onclick: rewrite }, "Rewrite titles and descriptions")),
       h("p", { className: "dim" }, "Names are found automatically from the video. Fix them here, then rewrite.")),
+    queued ? h("section", { className: "queued" },
+      h("h2", {}, `${queued.clips.length} video${queued.clips.length === 1 ? "" : "s"} waiting to upload`),
+      h("p", { className: "dim" }, `YouTube's daily upload limit was reached. These are saved and upload by themselves after ${new Date(queued.retry_at * 1000).toLocaleString()} while this app is open.`),
+      h("div", { className: "row" },
+        h("button", { disabled: busy, onclick: () => act("publish-queue") }, "Try uploading now"),
+        h("button", { disabled: busy, onclick: () => act("queue-cancel") }, "Stop waiting"))) : null,
     h("div", { className: "cards publish-cards" }, clips.map((clip, index) => postCard(clip, index, update))),
     h("section", { className: "youtube" },
       h("h2", {}, "YouTube"),

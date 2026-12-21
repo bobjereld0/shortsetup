@@ -70,6 +70,10 @@ def _save_account(channel_id, title, refresh):
     save_settings({"accounts": [*items, {"id": channel_id, "title": title, "token": refresh}]})
 
 
+class LimitReached(RuntimeError):
+    """YouTube refuses more uploads until its daily limit resets."""
+
+
 def _request(request):
     try:
         with urllib.request.urlopen(request, timeout=600) as response:
@@ -81,6 +85,8 @@ def _request(request):
         if error.code == 403 and ("insufficientPermissions" in detail or "SCOPE_INSUFFICIENT" in detail):
             raise RuntimeError("This channel was connected before editing was allowed. "
                                "Remove it in Settings and connect it again, then try again")
+        if "uploadLimitExceeded" in detail or "quotaExceeded" in detail:
+            raise LimitReached("YouTube's daily upload limit was reached")
         raise RuntimeError(f"YouTube error {error.code}: {detail[:400]}")
 
 

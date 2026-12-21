@@ -28,7 +28,7 @@ def serve():
 
     logs.start()
     from app import resources, store, updater
-    from app.server import serve as create, start_lan
+    from app.server import serve as create, start_lan, start_queue
 
     address = f"http://127.0.0.1:{PORT}"
     store.seal_all()
@@ -49,6 +49,7 @@ def serve():
         start_lan()
     except ValueError as error:
         print(error)
+    start_queue()
     print(f"Shorts Studio is running at {address}")
     if not os.getenv("SHORTS_NO_BROWSER"):
         webbrowser.open(address)

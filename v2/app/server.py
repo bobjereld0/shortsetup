@@ -178,6 +178,10 @@ def project_action(project_id, action, body):
             raise ValueError("Choose who can see the videos")
         jobs.start(project_id, lambda report: pipeline.publish(project_id, body, report), cancellable=False,
                    finished=("done", "Published to YouTube", "all selected clips are uploaded"))
+    elif action == "publish-queue":
+        pipeline.run_queues(project_id)
+    elif action == "queue-cancel":
+        store.update_project(project_id, lambda p: p.pop("queue", None))
     elif action == "ai-edit":
         ids = [str(i) for i in body["clips"]] if isinstance(body.get("clips"), list) else None
         jobs.start(project_id, lambda report: ai_edit.edit(project_id, ids, report), heavy=True,
@@ -656,6 +660,18 @@ class LanServer(QuietServer):
         # Browsers that do not trust the self-made certificate hang up during the handshake. That is expected.
         if not isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, TimeoutError)):
             super().handle_error(request, client_address)
+
+
+def start_queue():
+    def loop():
+        while True:
+            time.sleep(60)
+            try:
+                pipeline.run_queues()
+            except Exception as error:
+                print(f"Could not check the saved uploads: {error}")
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def start_lan():

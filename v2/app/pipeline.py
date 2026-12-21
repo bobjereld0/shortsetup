@@ -1,10 +1,12 @@
+import datetime
 import os
 import re
+import time
 import shutil
 import subprocess
 from pathlib import Path
 
-from . import captions, cuts, media, paths, picker, profiles, render, sfx, store, thumbnail, work, youtube
+from . import captions, cuts, jobs, media, paths, picker, profiles, render, sfx, store, thumbnail, work, youtube
 from .paths import documents_output
 
 
@@ -284,8 +286,58 @@ def same_post(clip):
     return published.get("title") == post.get("title") and published.get("description") == post.get("description")
 
 
+def next_try(first=True):
+    """YouTube's upload limit resets at midnight Pacific time. After a miss, try again every few hours."""
+    now = time.time()
+    if not first:
+        return now + 3 * 3600
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo("America/Los_Angeles")
+    except Exception:
+        zone = datetime.timezone(datetime.timedelta(hours=-8))
+    local = datetime.datetime.now(zone)
+    midnight = (local + datetime.timedelta(days=1)).replace(hour=0, minute=10, second=0, microsecond=0)
+    return midnight.timestamp()
+
+
+def queue_left(project_id, options, clips, retried):
+    remaining = [c["id"] for c in clips if not c.get("url")]
+    when = next_try(not retried)
+    queue = {"clips": remaining, "privacy": options["privacy"], "for_kids": options["for_kids"],
+             "account": options.get("account") or "", "retry_at": when,
+             "schedule": {k: v for k, v in options["schedule"].items() if k in remaining}}
+    store.update_project(project_id, lambda p: p.update(queue=queue))
+    at = datetime.datetime.fromtimestamp(when).strftime("%b %d, %I:%M %p").replace(" 0", " ")
+    return (f"YouTube's daily upload limit was reached. {len(remaining)} video{'s' if len(remaining) != 1 else ''} "
+            f"saved and will upload by themselves after {at} while the app is open.")
+
+
+def run_queues(force_for=None):
+    """Starts any saved uploads whose time has come. Called every minute while the app is open."""
+    users = [paths.OWNER, *sorted(f.name for f in (paths.DATA / "users").glob("*") if f.is_dir())]
+    for user in users:
+        with paths.as_user(user):
+            for project_id in store.project_ids():
+                queue = store.load_project(project_id).get("queue")
+                if not queue or (force_for and force_for != project_id):
+                    continue
+                if not force_for and queue["retry_at"] > time.time():
+                    continue
+                if jobs.status(project_id)["busy"]:
+                    continue
+                now = datetime.datetime.now(datetime.timezone.utc)
+                schedule = {k: v for k, v in queue["schedule"].items()
+                            if datetime.datetime.fromisoformat(v.replace("Z", "+00:00")) > now}
+                options = {"clips": queue["clips"], "privacy": queue["privacy"], "for_kids": queue["for_kids"],
+                           "account": queue["account"], "schedule": schedule, "retried": True}
+                jobs.start(project_id, lambda report, pid=project_id, o=options: publish(pid, o, report), cancellable=False,
+                           finished=("done", "Saved uploads finished", "the waiting videos are on YouTube"))
+
+
 def publish(project_id, options, report):
     from . import transfer
+    store.update_project(project_id, lambda p: p.pop("queue", None))
     transfer.bring_back(project_id, report)
     rename_exports(project_id)
     project = store.load_project(project_id)
@@ -302,9 +354,12 @@ def publish(project_id, options, report):
         if not clip.get("file") or not Path(clip["file"]).exists() or not clip["post"]:
             raise RuntimeError("Export the clips and write their posts before publishing")
         label = f"Uploading {index + 1} of {len(clips)}"
-        url = youtube.upload(
-            Path(clip["file"]), clip["post"], options["privacy"], options["schedule"].get(clip["id"]),
-            options["for_kids"], lambda value: report(label, value), account)
+        try:
+            url = youtube.upload(
+                Path(clip["file"]), clip["post"], options["privacy"], options["schedule"].get(clip["id"]),
+                options["for_kids"], lambda value: report(label, value), account)
+        except youtube.LimitReached:
+            raise RuntimeError(queue_left(project_id, {**options, "account": account}, clips[index:], options.get("retried")))
         _set_clip(project_id, clip["id"], url=url, thumb_note="", published=dict(clip["post"]), account=account)
         image = Path((clip.get("thumb") or {}).get("file", ""))
         if image.is_file():
