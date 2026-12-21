@@ -5,6 +5,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -14,6 +15,7 @@ import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlencode
 
 from . import lan, paths, resources, store
 
@@ -23,6 +25,7 @@ PSEUDO = {"tmpfs", "devtmpfs", "squashfs", "overlay", "proc", "sysfs", "cgroup",
           "devpts", "securityfs", "pstore", "bpf", "tracefs", "debugfs", "configfs", "fusectl", "mqueue", "hugetlbs",
           "ramfs", "binfmt_misc", "nsfs", "fuse.portal", "fuse.gvfsd-fuse"}
 FOLDER = "Shorts"
+SAFE = re.compile(r'[^\\/:*?"<>|\x00-\x1f]+')
 
 
 def _own():
@@ -279,11 +282,142 @@ def view():
         return list(pool.map(look, entries))
 
 
+def _storage_on():
+    if not (enabled() and self_config()["storage"]):
+        raise ValueError("Storing videos is turned off on that PC")
+
+
+def stored_path(drive, folder, name=None):
+    _storage_on()
+    for part in (folder, name):
+        if part is not None and (part in ("", ".", "..") or not SAFE.fullmatch(part)):
+            raise ValueError("That name is not allowed")
+    path = drive_root(drive) / FOLDER / folder
+    return path / name if name is not None else path
+
+
+def stored():
+    _storage_on()
+    found = []
+    for drive in drives():
+        root = Path(drive["path"]) / FOLDER
+        if not root.is_dir():
+            continue
+        for folder in sorted(root.iterdir()):
+            if folder.is_dir():
+                files = [{"name": f.name, "bytes": f.stat().st_size} for f in sorted(folder.iterdir())
+                         if f.is_file() and not f.name.endswith(".part")]
+                found.append({"drive": drive["id"], "folder": folder.name, "files": files})
+    return found
+
+
+def receive(drive, folder, name, length, stream):
+    target = stored_path(drive, folder, name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(target.parent).free < length + 50_000_000:
+        raise ValueError("There is not enough free space on that drive")
+    partial = target.with_name(target.name + ".part")
+    left = length
+    try:
+        with partial.open("wb") as file:
+            while left:
+                chunk = stream.read(min(1 << 20, left))
+                if not chunk:
+                    raise ConnectionError("The transfer was cut off")
+                file.write(chunk)
+                left -= len(chunk)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return {"bytes": target.stat().st_size}
+
+
+def discard(drive, folder, name, forever):
+    from . import library
+
+    path = stored_path(drive, folder, name)
+    library._discard(path, forever)
+    if name is not None and path.parent.is_dir() and not any(path.parent.iterdir()):
+        path.parent.rmdir()
+    return {}
+
+
+def upload(entry, drive, folder, path, progress=None):
+    size = path.stat().st_size
+    connection = connect(entry, 600)
+    query = urlencode({"drive": drive, "folder": folder, "name": path.name})
+    try:
+        with path.open("rb") as file:
+            body = _Counting(file, size, progress)
+            connection.request("PUT", f"/api/helper/file?{query}", body,
+                               {"X-Helper-Key": entry["key"], "Content-Length": str(size),
+                                "Content-Type": "application/octet-stream"})
+            response = connection.getresponse()
+            result = json.loads(response.read() or b"{}")
+    finally:
+        connection.close()
+    if response.status >= 400:
+        raise ValueError(result.get("error") or f"{entry['name']} could not store the file")
+    if result.get("bytes") != size:
+        raise ValueError(f"{entry['name']} did not receive all of {path.name}")
+
+
+class _Counting:
+    def __init__(self, file, size, progress):
+        self.file, self.size, self.progress, self.sent = file, size, progress, 0
+
+    def read(self, amount=-1):
+        data = self.file.read(amount)
+        self.sent += len(data)
+        if self.progress and self.size:
+            self.progress(self.sent / self.size)
+        return data
+
+
+def open_file(entry, drive, folder, name, range_header=None):
+    connection = connect(entry, 60)
+    headers = {"X-Helper-Key": entry["key"]}
+    if range_header:
+        headers["Range"] = range_header
+    connection.request("GET", "/api/helper/file?" + urlencode({"drive": drive, "folder": folder, "name": name}), headers=headers)
+    return connection, connection.getresponse()
+
+
+def download(entry, drive, folder, name, target, progress=None):
+    connection, response = open_file(entry, drive, folder, name)
+    partial = target.with_name(target.name + ".part")
+    try:
+        if response.status != 200:
+            raise ValueError(f"{entry['name']} no longer has {name}")
+        total = int(response.getheader("Content-Length") or 0)
+        got = 0
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with partial.open("wb") as file:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                file.write(chunk)
+                got += len(chunk)
+                if progress and total:
+                    progress(got / total)
+        if total and got != total:
+            raise ValueError(f"The transfer of {name} was cut off")
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+        connection.close()
+
+
 def serve(parts, body):
     """What another computer may ask of this one once it has the key."""
     action = parts[2] if len(parts) > 2 else ""
     if action == "status":
         return status()
+    if action == "stored":
+        return {"items": stored()}
+    if action == "delete":
+        return discard(str(body.get("drive")), str(body.get("folder")), body.get("name"), body.get("forever") is True)
     if action == "config":
         return configure_self({k: v for k, v in body.items() if k in (*FLAGS, "percent")})
     raise ValueError("Unknown request")

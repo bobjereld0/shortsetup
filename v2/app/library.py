@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import jobs, paths, pipeline, store
+from . import helpers, jobs, paths, pipeline, store
 
 EXPORT_NAME = re.compile(r"\d{2} .*\.(mp4|jpg)")
 
@@ -31,10 +31,24 @@ def size(files):
 def shorts(project):
     files = export_files(project)
     images = {f.stem: f for f in files if f.suffix == ".jpg"}
-    return [
+    found = [
         {"name": f.name, "bytes": size([f]), "image": images[f.stem].name if f.stem in images else None}
         for f in sorted(files) if f.suffix == ".mp4"
     ]
+    remote = project.get("remote")
+    if remote:
+        found += [{"name": name, "bytes": length, "image": f"{name[:-4]}.jpg" if f"{name[:-4]}.jpg" in images else None,
+                   "remote": True} for name, length in remote["files"].items()]
+    return found
+
+
+def remote_view(project):
+    remote = project.get("remote")
+    if not remote:
+        return None
+    entry = next((d for d in helpers.devices() if d["id"] == remote["device"]), None)
+    return {"device": remote["device"], "name": entry["name"] if entry else "a removed PC", "drive": remote["drive"],
+            "folder": remote["folder"], "bytes": sum(remote["files"].values())}
 
 
 def locate(project_id, name):
@@ -77,8 +91,11 @@ def overview():
             "shorts": shorts(project),
             "source_bytes": size(source_files(project["id"])),
             "export_bytes": size(export_files(project)),
+            "remote": remote_view(project),
+            "folder": str(pipeline.output_folder(project)),
             "published": sum(1 for c in project["clips"] if c.get("url")),
             "busy": jobs.status(project["id"])["busy"],
+            "working": jobs.status(project["id"])["label"],
         })
     return items
 
@@ -147,6 +164,9 @@ def remove(project_id, what, forever):
         for file in source_files(project_id):
             _discard(file, forever)
     if what in ("exports", "project"):
+        if project.get("remote"):
+            from . import transfer
+            transfer.forget(project_id)
         for file in export_files(project):
             _discard(file, forever)
         folder = pipeline.output_folder(project)

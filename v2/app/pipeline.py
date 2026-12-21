@@ -118,9 +118,34 @@ def retime(project, clip, start, end):
     clip.update(start=start, end=end)
 
 
+def output_base():
+    target = store.settings(paths.OWNER)["storage"]
+    if not target["device"] and target["drive"]:
+        from . import helpers
+        try:
+            return helpers.drive_root(target["drive"]) / "Shorts"
+        except ValueError:
+            pass
+    return documents_output()
+
+
+def freeze_folders():
+    """Pins every project to where its files are now, so changing the default drive never loses track of them."""
+    users = [paths.OWNER, *sorted(f.name for f in (paths.DATA / "users").glob("*") if f.is_dir())]
+    for user in users:
+        with paths.as_user(user):
+            for project_id in store.project_ids():
+                project = store.load_project(project_id)
+                if not project.get("folder"):
+                    folder = str(output_folder(project))
+                    store.update_project(project_id, lambda p, folder=folder: p.setdefault("folder", folder))
+
+
 def output_folder(project):
+    if project.get("folder"):
+        return Path(project["folder"])
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", project["title"]).strip(" .")[:60] or "video"
-    base = documents_output()
+    base = output_base()
     if paths.user() != paths.OWNER:
         base = base / "Guests" / profiles.name_of(paths.user())
     return base / f"{name} {project['id'][:4]}"
@@ -193,6 +218,7 @@ def make_thumbnail(project_id, clip_id, another=False, text=None):
 
 
 def export_all(project_id, report):
+    from . import transfer
     fetch_sounds(report)
     export(project_id, report)
     try:
@@ -202,6 +228,9 @@ def export_all(project_id, report):
         for index, clip in enumerate(clips):
             report("Making thumbnails", index / len(clips))
             make_thumbnail(project_id, clip["id"])
+    chosen = transfer.target()
+    if chosen["device"]:
+        transfer.move(project_id, chosen["device"], chosen["drive"], report)
 
 
 def export(project_id, report):
@@ -209,7 +238,10 @@ def export(project_id, report):
     if not (store.project_dir(project_id) / "source.mp4").exists():
         raise RuntimeError("The downloaded video was deleted. Download it again first")
     clips = [c for c in project["clips"] if c["status"] == "kept"]
+    from . import transfer
+    transfer.forget(project_id)
     folder = output_folder(project)
+    store.update_project(project_id, lambda p: p.setdefault("folder", str(folder)))
     targets = {folder / clip_filename(index, clip) for index, clip in enumerate(clips, 1)}
     for index, clip in enumerate(clips, 1):
         label = f"Exporting {index} of {len(clips)}"
@@ -254,6 +286,8 @@ def same_post(clip):
 
 
 def publish(project_id, options, report):
+    from . import transfer
+    transfer.bring_back(project_id, report)
     rename_exports(project_id)
     project = store.load_project(project_id)
     clips = [c for c in project["clips"] if c["status"] == "kept" and c["id"] in options["clips"]]

@@ -17,6 +17,7 @@ DEFAULT_SETTINGS = {
     "lan": {"enabled": False, "hash": ""},
     "helper": {"enabled": False, "key": "", "name": "", "storage": True, "processing": True, "cpu": True, "ram": True, "gpu": True},
     "helpers": [],
+    "storage": {"device": "", "drive": ""},
     "keys": [],
     "share_keys": True,
     "youtube_client": None,

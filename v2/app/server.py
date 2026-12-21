@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, ai_edit, creators, helpers, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, waveform, youtube
+from . import ai, ai_edit, creators, helpers, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, transfer, updater, voice, waveform, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -264,6 +264,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
         return False
 
+    def helper_only(self):
+        if not helpers.authorized(self.headers.get("X-Helper-Key", "")):
+            raise PermissionError("Not allowed")
+
     def owner_only(self):
         if paths.user() != paths.OWNER:
             raise PermissionError("Only the host can do this")
@@ -341,8 +345,19 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
+            if parts == ["api", "helper", "file"]:
+                self.helper_only()
+                query = parse_qs(url.query)
+                return self.send_file(helpers.stored_path(query["drive"][0], query["folder"][0], query["name"][0]))
             if parts[:2] == ["api", "helper"]:
+                self.helper_only()
                 return self.reply(200, helpers.serve(parts, {}))
+            if url.path == "/api/drives":
+                self.owner_only()
+                return self.reply(200, self.drive_view())
+            if url.path == "/api/remote/file":
+                self.owner_only()
+                return self.relay(parse_qs(url.query))
             if url.path == "/api/helpers":
                 self.owner_only()
                 return self.reply(200, self.helper_view())
@@ -395,6 +410,53 @@ class Handler(BaseHTTPRequestHandler):
         except PermissionError as error:
             self.reply(403, {"error": str(error)})
         except (ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            self.reply(400, {"error": str(error)})
+
+    def drive_view(self):
+        mine = {"id": "", "name": "This PC", "online": True, "storage": True, "drives": helpers.drives()}
+        others = [{"id": d["id"], "name": d["name"], "online": d["online"], "storage": d.get("storage", False),
+                   "drives": d.get("drives", []), "error": d.get("error", "")} for d in helpers.view()]
+        return {"pcs": [mine, *others], "target": store.settings(paths.OWNER)["storage"]}
+
+    def relay(self, query):
+        entry = helpers.device(query["device"][0])
+        connection, response = helpers.open_file(entry, query["drive"][0], query["folder"][0], query["name"][0],
+                                                 self.headers.get("Range"))
+        try:
+            self.send_response(response.status)
+            for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if response.getheader(name):
+                    self.send_header(name, response.getheader(name))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            while True:
+                chunk = response.read(262144)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        finally:
+            connection.close()
+
+    def do_PUT(self):
+        try:
+            if not self.host_ok() or not self.identify(urlsplit(self.path).path):
+                return
+            url = urlsplit(self.path)
+            if url.path != "/api/helper/file":
+                self.close_connection = True
+                return self.reply(404, {"error": "Not found"})
+            self.helper_only()
+            query = parse_qs(url.query)
+            length = int(self.headers.get("Content-Length") or 0)
+            result = helpers.receive(query["drive"][0], query["folder"][0], query["name"][0], length, self.rfile)
+            self.reply(200, result)
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except PermissionError as error:
+            self.close_connection = True
+            self.reply(403, {"error": str(error)})
+        except (ValueError, KeyError, OSError) as error:
+            self.close_connection = True
             self.reply(400, {"error": str(error)})
 
     def helper_view(self):
@@ -457,7 +519,18 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, parts, body):
         owner = paths.user() == paths.OWNER
         if parts[:2] == ["api", "helper"]:
+            self.helper_only()
             return helpers.serve(parts, body)
+        if parts == ["api", "storage"]:
+            self.owner_only()
+            device, drive = str(body.get("device", "")), str(body.get("drive", ""))
+            if device:
+                helpers.device(device)
+            elif drive:
+                helpers.drive_root(drive)
+            pipeline.freeze_folders()
+            store.save_settings({"storage": {"device": device, "drive": drive}}, paths.OWNER)
+            return self.drive_view()
         if parts == ["api", "helpers"]:
             self.owner_only()
             action = body.get("action")
@@ -546,6 +619,14 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] == "show":
             self.owner_only()
             return library.show(parts[2], body.get("name"))
+        if len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] == "move":
+            self.owner_only()
+            if jobs.status(parts[2])["busy"]:
+                raise ValueError("Wait for the current task on this video to finish")
+            device, drive = str(body.get("device", "")), str(body.get("drive", ""))
+            jobs.start(parts[2], lambda report: transfer.move(parts[2], device, drive, report), heavy=False,
+                       finished=("done", "Videos moved", "they are on the drive you chose"))
+            return library.overview()
         if len(parts) == 3 and parts[:2] == ["api", "library"]:
             return library.remove(parts[2], body.get("what"), body.get("forever") is True)
         if len(parts) == 4 and parts[:2] == ["api", "projects"]:
