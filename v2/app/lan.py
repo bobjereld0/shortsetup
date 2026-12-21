@@ -77,6 +77,8 @@ def _locked(ip):
 
 
 def login(ip, wifi_password, name, own_password, create):
+    if not enabled():
+        raise ValueError("Sign-in from other devices is turned off")
     with _lock:
         wait = _locked(ip)
         if wait:

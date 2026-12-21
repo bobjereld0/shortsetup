@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, ai_edit, creators, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, waveform, youtube
+from . import ai, ai_edit, creators, helpers, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, updater, voice, waveform, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -241,6 +241,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.secure():
             paths.use(paths.OWNER)
             return True
+        key = self.headers.get("X-Helper-Key")
+        if key and path.startswith("/api/helper/"):
+            if helpers.authorized(key):
+                paths.use(paths.OWNER)
+                return True
+            self.reply(403, {"error": "Not allowed"})
+            return False
         user = lan.user_for(self.session_token())
         if user:
             paths.use(user)
@@ -334,6 +341,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/home":
                 return self.reply(200, {"settings": public_settings(), "projects": store.list_projects(),
                                         "presets": store.presets()})
+            if parts[:2] == ["api", "helper"]:
+                return self.reply(200, helpers.serve(parts, {}))
+            if url.path == "/api/helpers":
+                self.owner_only()
+                return self.reply(200, self.helper_view())
             if url.path == "/api/creators":
                 return self.reply(200, creators.view())
             if url.path == "/api/sfx":
@@ -384,6 +396,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403, {"error": str(error)})
         except (ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as error:
             self.reply(400, {"error": str(error)})
+
+    def helper_view(self):
+        return {"self": helpers.self_view(LAN_PORT), "devices": helpers.view()}
 
     def pulse(self, query):
         if not self.secure():
@@ -441,6 +456,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, parts, body):
         owner = paths.user() == paths.OWNER
+        if parts[:2] == ["api", "helper"]:
+            return helpers.serve(parts, body)
+        if parts == ["api", "helpers"]:
+            self.owner_only()
+            action = body.get("action")
+            if action == "self":
+                helpers.configure_self(body.get("changes") or {})
+                start_lan() if (lan.enabled() or helpers.enabled()) else stop_lan()
+            elif action == "add":
+                helpers.add(str(body.get("code", "")))
+            elif action == "remove":
+                helpers.remove(str(body.get("id")))
+            elif action == "configure":
+                helpers.configure_device(str(body.get("id")), body.get("changes") or {})
+            else:
+                raise ValueError("Unknown action")
+            return self.helper_view()
         if parts == ["api", "creators"]:
             action = body.get("action")
             if action == "save":
@@ -489,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "lan"]:
             self.owner_only()
             lan.configure(body.get("enabled") is True, body.get("password"))
-            start_lan() if lan.enabled() else stop_lan()
+            start_lan() if (lan.enabled() or helpers.enabled()) else stop_lan()
             return public_settings()
         if parts == ["api", "presets"]:
             name = str(body["name"]).strip()[:40]
@@ -543,7 +575,7 @@ class LanServer(QuietServer):
 
 def start_lan():
     global _lan_server
-    if _lan_server or not lan.enabled():
+    if _lan_server or not (lan.enabled() or helpers.enabled()):
         return
     try:
         context = lan.tls_context()

@@ -1,6 +1,7 @@
 import { state, h, field, api, toast } from "./core.js";
 import { installUpdate } from "./update.js";
 import { notificationsAvailable } from "./status.js";
+import { helpersSection } from "./helpers.js";
 
 const when = (seconds) => {
   const left = Math.max(0, Math.round(seconds - Date.now() / 1000));
@@ -259,6 +260,7 @@ export function openSettings(render) {
     followingSection(settings),
     settings.user.owner ? performanceSection(settings) : null,
     settings.user.owner ? wifiSection(settings, refresh) : null,
+    settings.user.owner ? helpersSection(refresh) : null,
     settings.user.owner ? h("section", {}, h("h2", {}, "Updates"), autoUpdate(settings), update, status, install) : null,
     h("footer", {},
       !settings.user.owner ? h("button", { onclick: async () => { await api("logout", {}); location.href = "/login.html"; } }, "Sign out") : null,

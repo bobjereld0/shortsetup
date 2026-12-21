@@ -15,6 +15,8 @@ DEFAULT_SETTINGS = {
     "auto_start": False,
     "auto_update": True,
     "lan": {"enabled": False, "hash": ""},
+    "helper": {"enabled": False, "key": "", "name": "", "storage": True, "processing": True, "cpu": True, "ram": True, "gpu": True},
+    "helpers": [],
     "keys": [],
     "share_keys": True,
     "youtube_client": None,
@@ -72,6 +74,10 @@ def _secrets(config, change):
         item["key"] = change(item.get("key", ""))
     for item in config.get("accounts") or []:
         item["token"] = change(item.get("token", ""))
+    if config.get("helper"):
+        config["helper"]["key"] = change(config["helper"].get("key", ""))
+    for item in config.get("helpers") or []:
+        item["key"] = change(item.get("key", ""))
     if config.get("youtube_client"):
         config["youtube_client"]["secret"] = change(config["youtube_client"].get("secret", ""))
     return config
