@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ai, ai_edit, creators, helpers, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, transfer, updater, voice, waveform, youtube
+from . import ai, ai_edit, creators, helpers, jobs, lan, library, logs, motion, notify, paths, pipeline, preview, profiles, resources, sfx, store, transfer, updater, voice, waveform, work, youtube
 from .paths import WEB
 
 MAX_BODY = 5_000_000
@@ -351,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(helpers.stored_path(query["drive"][0], query["folder"][0], query["name"][0]))
             if parts[:2] == ["api", "helper"]:
                 self.helper_only()
-                return self.reply(200, helpers.serve(parts, {}))
+                return self.reply(200, helpers.serve(parts, {k: v[0] for k, v in parse_qs(url.query).items()}))
             if url.path == "/api/drives":
                 self.owner_only()
                 return self.reply(200, self.drive_view())
@@ -442,13 +442,17 @@ class Handler(BaseHTTPRequestHandler):
             if not self.host_ok() or not self.identify(urlsplit(self.path).path):
                 return
             url = urlsplit(self.path)
-            if url.path != "/api/helper/file":
+            if url.path not in ("/api/helper/file", "/api/helper/work"):
                 self.close_connection = True
                 return self.reply(404, {"error": "Not found"})
             self.helper_only()
             query = parse_qs(url.query)
             length = int(self.headers.get("Content-Length") or 0)
-            result = helpers.receive(query["drive"][0], query["folder"][0], query["name"][0], length, self.rfile)
+            if url.path == "/api/helper/work":
+                target = work.work_path(query["folder"][0], query["name"][0])
+                result = helpers.receive_to(target, length, self.rfile)
+            else:
+                result = helpers.receive(query["drive"][0], query["folder"][0], query["name"][0], length, self.rfile)
             self.reply(200, result)
         except (ConnectionError, TimeoutError):
             self.close_connection = True

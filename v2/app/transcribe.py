@@ -86,17 +86,20 @@ def _out_of_memory(error):
     return isinstance(error, MemoryError) or "memory" in text or "alloc" in text
 
 
-def transcribe(path, model_name, report, duration=0):
+def transcribe(path, model_name, report, duration=0, allow_gpu=True, allow_cpu=True):
     path = Path(path)
     duration = duration or _duration(path)
     report("Loading speech model (first run downloads it)")
     result = None
-    try:
-        import ctranslate2
-        if ctranslate2.get_cuda_device_count():
-            result = _run(path, model_name, "cuda", "float16", duration, report)
-    except Exception as error:
-        print(f"GPU unavailable, using CPU: {error}")
+    if allow_gpu:
+        try:
+            import ctranslate2
+            if ctranslate2.get_cuda_device_count():
+                result = _run(path, model_name, "cuda", "float16", duration, report)
+        except Exception as error:
+            print(f"GPU unavailable, using CPU: {error}")
+    if result is None and not allow_cpu:
+        raise RuntimeError("The graphics card could not be used and the processor is switched off for helping")
     name = model_name
     while result is None:
         try:

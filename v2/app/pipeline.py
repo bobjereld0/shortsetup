@@ -4,9 +4,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import captions, cuts, media, paths, picker, profiles, render, sfx, store, thumbnail, youtube
+from . import captions, cuts, media, paths, picker, profiles, render, sfx, store, thumbnail, work, youtube
 from .paths import documents_output
-from .transcribe import transcribe
 
 
 def transcript(project):
@@ -69,8 +68,8 @@ def prepare(project_id, report):
             title=title if first_time else p["title"], channel=meta["channel"],
             duration=info["duration"], width=info["width"], height=info["height"]))
     if not (folder / "transcript.json").exists():
-        segments = transcribe(
-            video, store.settings()["whisper_model"], report, store.load_project(project_id)["duration"])
+        segments = work.transcribe_somewhere(
+            video, store.settings()["whisper_model"], store.load_project(project_id)["duration"], report)
         if not segments:
             raise RuntimeError("No speech was found in this video")
         store.write_json(folder / "transcript.json", segments)

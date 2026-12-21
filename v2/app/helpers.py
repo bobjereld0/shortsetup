@@ -312,7 +312,10 @@ def stored():
 
 
 def receive(drive, folder, name, length, stream):
-    target = stored_path(drive, folder, name)
+    return receive_to(stored_path(drive, folder, name), length, stream)
+
+
+def receive_to(target, length, stream):
     target.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(target.parent).free < length + 50_000_000:
         raise ValueError("There is not enough free space on that drive")
@@ -342,14 +345,14 @@ def discard(drive, folder, name, forever):
     return {}
 
 
-def upload(entry, drive, folder, path, progress=None):
+def upload(entry, drive, folder, path, progress=None, kind="file", name=None):
     size = path.stat().st_size
     connection = connect(entry, 600)
-    query = urlencode({"drive": drive, "folder": folder, "name": path.name})
+    query = urlencode({"drive": drive, "folder": folder, "name": name or path.name})
     try:
         with path.open("rb") as file:
             body = _Counting(file, size, progress)
-            connection.request("PUT", f"/api/helper/file?{query}", body,
+            connection.request("PUT", f"/api/helper/{kind}?{query}", body,
                                {"X-Helper-Key": entry["key"], "Content-Length": str(size),
                                 "Content-Type": "application/octet-stream"})
             response = connection.getresponse()
@@ -414,6 +417,9 @@ def serve(parts, body):
     action = parts[2] if len(parts) > 2 else ""
     if action == "status":
         return status()
+    if action == "job":
+        from . import work
+        return work.serve(body)
     if action == "stored":
         return {"items": stored()}
     if action == "delete":
